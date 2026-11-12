@@ -28,7 +28,7 @@ classdef DockingHost < handle
         VisibilityCommands = {}
         InvalidLayout = false
         HiddenLayouts
-        ArrangedWidgets = struct('data',false,'objects',false,'measurements',false)
+        ArrangedWidgets = struct('data',false,'objects',false,'measurements',false,'assistant',false)
         MeasurementsLayoutVersion = 0
         AppCloseApproved = false
         PendingCloses
@@ -49,7 +49,7 @@ classdef DockingHost < handle
             group = matlab.ui.internal.FigureDocumentGroup( ...
                 'Tag','workspace','Title','Workspace','EnableDockControls',true);
             obj.App.add(group);
-            for name = {'Projects','Image','Display','Pipeline','Objects','Data','Classifier','Measurements'}
+            for name = {'Projects','Image','Display','Pipeline','Objects','Data','Classifier','Measurements','Assistant'}
                 id = lower(name{1});
                 doc = matlab.ui.internal.FigureDocument('Tag',id,'Title',name{1}, ...
                     'DocumentGroupTag','workspace','EnableDockControls',true,'Closable',true);
@@ -57,7 +57,7 @@ classdef DockingHost < handle
                 obj.App.add(doc); obj.Widgets.(id) = doc;
                 doc.CanCloseFcn = @(document)obj.requestWidgetClose(id,document);
                 doc.Figure.CloseRequestFcn = @(~,~)obj.deferWidgetClose(id);
-                if ismember(id,{'data','objects','classifier','measurements'}), doc.Visible = false; end
+                if ismember(id,{'data','objects','classifier','measurements','assistant'}), doc.Visible = false; end
             end
             obj.App.CanCloseFcn = @(~)obj.allowClose();
             obj.StateListener = addlistener(obj.App,'StateChanged',@(~,~)obj.appStateChanged());
@@ -79,7 +79,7 @@ classdef DockingHost < handle
         end
         function addDockMenus(obj,parent)
             docking = obj.menu(parent,'Docking','Separator','on');
-            names = {'Projects','Image','Display','Pipeline','Objects','Data','Classifier','Measurements'};
+            names = {'Projects','Image','Display','Pipeline','Objects','Data','Classifier','Measurements','Assistant'};
             for k = 1:numel(names)
                 name = names{k};
                 obj.DockCommands{k} = obj.menu(docking,['Undock ' obj.widgetLabel(name)], ...
@@ -171,6 +171,7 @@ classdef DockingHost < handle
                 if visible && strcmpi(name,'Classifier'), obj.ensureClassifierPlacement(); end
                 if visible && strcmp(id,'objects'), obj.ensureAnnotationPlacement(); end
                 if visible && strcmp(id,'measurements'), obj.ensureMeasurementPlacement(); end
+                if visible && strcmp(id,'assistant'), obj.ensureAssistantPlacement(); end
                 obj.syncMenus(); return;
             end
             remembered = []; floating = [];
@@ -221,6 +222,7 @@ classdef DockingHost < handle
             if visible && strcmpi(name,'Classifier'), obj.ensureClassifierPlacement(); end
             if visible && strcmp(id,'objects'), obj.ensureAnnotationPlacement(annotationLayout); end
             if visible && strcmp(id,'measurements'), obj.ensureMeasurementPlacement(); end
+            if visible && strcmp(id,'assistant'), obj.ensureAssistantPlacement(); end
             obj.notifyVisibility(id,logical(visible));
         end
         function value = isWidgetVisible(obj,name)
@@ -240,7 +242,8 @@ classdef DockingHost < handle
             obj.Widgets.data.Visible = false; obj.Widgets.objects.Visible = false;
             obj.Widgets.classifier.Visible = false;
             obj.Widgets.measurements.Visible = false;
-            obj.ArrangedWidgets = struct('data',false,'objects',false,'measurements',false);
+            obj.Widgets.assistant.Visible = false;
+            obj.ArrangedWidgets = struct('data',false,'objects',false,'measurements',false,'assistant',false);
             obj.HiddenLayouts = containers.Map('KeyType','char','ValueType','any');
             names = {'projects','image','display','pipeline'};
             for k = 1:numel(names)
@@ -331,6 +334,10 @@ classdef DockingHost < handle
                     record.widgets.measurements = struct('docked',true,'visible',false, ...
                         'windowBounds',obj.Widgets.measurements.WindowBounds);
                 end
+                if isfield(record,'widgets') && ~isfield(record.widgets,'assistant')
+                    record.widgets.assistant = struct('docked',true,'visible',false, ...
+                        'windowBounds',obj.Widgets.assistant.WindowBounds);
+                end
                 % Migrate geometry before native restoration so the old
                 % automatic image split is never briefly reintroduced.
                 modern=isfield(record,'measurementsLayoutVersion')&&isequal(record.measurementsLayoutVersion,2);
@@ -419,7 +426,7 @@ classdef DockingHost < handle
         function syncMenus(obj)
             if ~obj.MenusInstalled || obj.WebBusy || isempty(obj.Window) || ~isvalid(obj.Window) || obj.Closing, return; end
             for k = 1:numel(obj.DockCommands)
-                names = {'Projects','Image','Display','Pipeline','Objects','Data','Classifier','Measurements'}; name = names{k};
+                names = {'Projects','Image','Display','Pipeline','Objects','Data','Classifier','Measurements','Assistant'}; name = names{k};
                 verb = 'Undock';
                 if ~obj.isDocked(name), verb = 'Dock'; end
                 obj.DockCommands{k}.Text = [verb ' ' obj.widgetLabel(name)];
@@ -463,6 +470,15 @@ classdef DockingHost < handle
         end
     end
     methods (Access = private)
+        function ensureAssistantPlacement(obj)
+            doc = obj.Widgets.assistant;
+            if obj.ArrangedWidgets.assistant || ~doc.Visible || ~doc.Docked, return; end
+            layout = obj.App.DocumentLayout;
+            anchor = detecdivui.WorkspaceLayout.inspectorAnchor(layout);
+            if isempty(anchor), return; end
+            obj.App.DocumentLayout = detecdivui.WorkspaceLayout.tabWith(layout,anchor,'workspace_assistant');
+            obj.waitForLayout(); obj.ArrangedWidgets.assistant = true;
+        end
         function ensureMeasurementPlacement(obj)
             doc=obj.Widgets.measurements;
             if obj.MeasurementsLayoutVersion<2

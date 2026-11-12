@@ -23,6 +23,7 @@ classdef Viewer < handle
         MovieExport
         Hub
         Measurements
+        Assistant
     end
     properties (Access = private)
         LayerDialog = []
@@ -83,6 +84,9 @@ classdef Viewer < handle
         NewPipelineMenu
         PlanWorkflowMenu
         ProcessCommands = {}
+        AssistantSegmentationMenu
+        AssistantProvider
+        AssistantBudget
         ProjectRunsMenu
         RelinkMenu
         LoadImage
@@ -170,7 +174,10 @@ classdef Viewer < handle
         SwitchingImageView = false
     end
     methods
-        function obj = Viewer(project, visibility, layoutFile, autoSave,recentFile,recentPipelineFile,recentClassifierFile)
+        function obj = Viewer(project, visibility, layoutFile, autoSave,recentFile,recentPipelineFile,recentClassifierFile,provider,budget)
+            if nargin<8, provider = @detecdivui.AssistantIntent.mock; end
+            if nargin<9, budget = detecdivui.AssistantIntent.defaultBudget(); end
+            obj.AssistantProvider = provider; obj.AssistantBudget = budget;
             obj.ConstructionComplete = false;
             startup = detecdivui.startupGuard('begin');
             construction = onCleanup(@()obj.finishConstruction(startup));
@@ -843,6 +850,63 @@ classdef Viewer < handle
             index = find(strcmp({obj.DisplayModel.Layers.name},name),1); selected = ~isempty(index);
             if ~selected, return; end
             obj.Channels.Value = index; obj.DisplayModel.setVisible(index,true); obj.render();
+        end
+        function openAssistant(obj)
+            obj.ensureAssistant();
+            obj.Host.focusWidget('Assistant');
+        end
+        function target = assistantTarget(obj)
+            session = obj.Session;
+            target = [];
+            if isempty(session.Project) || ~isempty(session.Classifier) || session.Zone==0, return; end
+            position = session.Position; zone = session.Zone;
+            target = struct('session',session,'project',session.Project,'position',position,'zone',zone, ...
+                'roi',session.Project.fov(position).roi(zone));
+        end
+        function result = runAssistantAction(obj,action,target)
+            if nargin<3, target = obj.assistantTarget(); end
+            result = struct('prepared',false,'validated',false,'report',struct(),'message','');
+            if strcmp(action,'unsupported')
+                result.message = 'Try showing BF and contours or preparing segmentation for the active ROI.';
+                return;
+            end
+            assert(any(strcmp(action,{'show_bf_contours','prepare_segmentation','show_and_prepare'})), ...
+                'detecdivui:AssistantDecision','Unknown assistant action.');
+            assert(~isempty(target),'detecdivui:AssistantTarget','Select a project ROI in Projects first.');
+            obj.requireAssistantTarget(target);
+            if ~obj.ImageRequested || strcmp(obj.CopyMenu.Enable,'off'), obj.loadCurrentImage(); end
+            obj.requireAssistantTarget(target);
+            assert(strcmp(obj.CopyMenu.Enable,'on'),'detecdivui:AssistantImage','%s',obj.Status.Text);
+            layers = obj.DisplayModel.Layers;
+            names = lower(strtrim(string({layers.name})));
+            intensity = strcmp({layers.kind},'Intensity');
+            bf = find(intensity & names=="bf");
+            if isempty(bf)
+                bf = find(intensity & ismember(names,["brightfield","bright field","bright-field", ...
+                    "phase","phase contrast","phase-contrast"]));
+            end
+            assert(isscalar(bf),'detecdivui:AssistantBF', ...
+                'The active ROI needs one identifiable BF or phase-contrast intensity channel.');
+            channel = layers(bf).name;
+            messages = {};
+            if ~strcmp(action,'prepare_segmentation')
+                messages{end+1} = obj.showAssistantContours(bf,layers);
+                obj.requireAssistantTarget(target);
+            end
+            if ~strcmp(action,'show_bf_contours')
+                [template,result.validated,result.report] = obj.Pipeline.prepareRoiSegmentation( ...
+                    target.session,target.position,target.zone,channel);
+                obj.requireAssistantTarget(target);
+                result.prepared = true;
+                status = 'passed';
+                if ~result.validated, status = 'failed'; end
+                messages{end+1} = sprintf('%s · FOV %d, ROI %d · %s · Dry run %s.', ...
+                    template.strid,target.position,target.zone,channel,status);
+                if isfield(result.report,'errors') && ~isempty(result.report.errors)
+                    messages{end+1} = result.report.errors{1};
+                end
+            end
+            result.message = strjoin(messages,newline);
         end
         function showDisplayPresets(obj)
             obj.syncPresetControls();
@@ -1517,6 +1581,7 @@ classdef Viewer < handle
             if ~obj.ConstructionComplete && ~isempty(obj.Host) && isvalid(obj.Host), obj.Host.abortStartup(); end
             if obj.hasMaskWidget() && obj.Masks.dirty(), obj.Masks.recover(); end
             obj.Closing = true;
+            if ~isempty(obj.Assistant) && isvalid(obj.Assistant), delete(obj.Assistant); end
             if ~isempty(obj.SettingsWindow) && isvalid(obj.SettingsWindow), delete(obj.SettingsWindow); end
             if ~isempty(obj.MovieExport)&&isvalid(obj.MovieExport), delete(obj.MovieExport); end
             if ~isempty(obj.MovieTab)&&isvalid(obj.MovieTab), delete(obj.MovieTab); end
@@ -1540,6 +1605,51 @@ classdef Viewer < handle
         end
     end
     methods (Access = private)
+        function ensureAssistant(obj)
+            if isempty(obj.Assistant) || ~isvalid(obj.Assistant)
+                obj.Assistant = detecdivui.AssistantWidget(obj.Host.widgetFigure('Assistant'), ...
+                    obj,obj.AssistantProvider,obj.AssistantBudget);
+            end
+        end
+        function toggleAssistant(obj)
+            if obj.Host.isWidgetVisible('Assistant'), obj.Host.closeWidget('Assistant');
+            else, obj.openAssistant(); end
+        end
+        function prepareActiveROISegmentation(obj)
+            try
+                result = obj.runAssistantAction('prepare_segmentation');
+                obj.Host.focusWidget('Pipeline');
+                obj.widgetEvent('status',result.message);
+            catch err
+                obj.widgetEvent('status',err.message);
+            end
+        end
+        function requireAssistantTarget(obj,target)
+            assert(~obj.Closing && isequal(target,obj.assistantTarget()), ...
+                'detecdivui:AssistantTargetChanged','The active ROI changed. Send the request again.');
+        end
+        function message = showAssistantContours(obj,bf,layers)
+            obj.cancelPreview();
+            masks = find(strcmp({layers.kind},'Labels'));
+            visible = masks([layers(masks).visible]);
+            if isempty(visible) && isscalar(masks), visible = masks; end
+            show = [bf visible];
+            for k = 1:numel(layers), obj.DisplayModel.setVisible(k,ismember(k,show)); end
+            for k = visible
+                style = obj.DisplayModel.labelStyle(k);
+                obj.DisplayModel.setLabelStyle(k,'Contours',style.width);
+            end
+            obj.Channels.Value = bf; obj.OverlayChannels.Value = true; obj.render();
+            assert(strcmp(obj.CopyMenu.Enable,'on'),'detecdivui:AssistantImage','%s',obj.Status.Text);
+            message = sprintf('Showing %s.',layers(bf).name);
+            if ~isempty(visible)
+                message = sprintf('Showing %s with contours from %s.',layers(bf).name,strjoin({layers(visible).name},', '));
+            elseif isempty(masks)
+                message = [message ' This ROI has no label layer.'];
+            else
+                message = [message ' Select a label layer in Display to choose the contours.'];
+            end
+        end
         function ensureMeasurements(obj)
             if ~isempty(obj.Measurements)&&isvalid(obj.Measurements), return; end
             obj.Measurements=detecdivui.MeasurementsWidget(obj.Host.widgetFigure('Measurements'),obj);
@@ -1608,6 +1718,10 @@ classdef Viewer < handle
             if isvalid(obj), obj.ObjectsSync = value; end
         end
         function widgetVisibility(obj,name,visible)
+            if strcmpi(name,'Assistant')
+                if visible, obj.ensureAssistant(); end
+                return;
+            end
             if strcmpi(name,'Measurements')
                 revealed=visible&&~obj.MeasurementsVisible; obj.MeasurementsVisible=visible;
                 if visible&&obj.ConstructionComplete
@@ -1912,6 +2026,8 @@ classdef Viewer < handle
                 obj.ProcessCommands{end+1} = obj.Host.menu(process,[profiles(k).label '...'],'Enable','off', ...
                     'MenuSelectedFcn',@(~,~)obj.planWorkflow(intent));
             end
+            obj.AssistantSegmentationMenu = obj.Host.menu(process,'Prepare Active ROI Segmentation','Enable','off', ...
+                'MenuSelectedFcn',@(~,~)obj.prepareActiveROISegmentation());
             process.Children{end+1} = obj.PlanWorkflowMenu; obj.ProcessCommands{end+1} = obj.PlanWorkflowMenu;
             pipelines = obj.Host.menu([],'Pipeline');
             pipelines.Children{end+1} = obj.NewPipelineMenu;
@@ -1930,6 +2046,8 @@ classdef Viewer < handle
             obj.ToolsMenu = obj.Host.widgetMenu(view,'Display');
             obj.Host.widgetMenu(view,'Pipeline');
             obj.Host.widgetMenu(view,'Classifier');
+            assistantMenu = obj.Host.widgetMenu(view,'Assistant');
+            assistantMenu.MenuSelectedFcn = @(~,~)obj.toggleAssistant();
             objectsMenu = obj.Host.widgetMenu(view,'Objects');
             objectsMenu.MenuSelectedFcn = @(~,~)obj.toggleObjects();
             dataMenu = obj.Host.widgetMenu(view,'Data');
@@ -2382,6 +2500,7 @@ classdef Viewer < handle
             isClassifier = ~isempty(obj.Session.Classifier);
             roiEnabled = obj.onOff(obj.Session.Position > 0 && ~isClassifier);
             for k = 1:numel(obj.ProcessCommands), obj.ProcessCommands{k}.Enable = roiEnabled; end
+            obj.AssistantSegmentationMenu.Enable = obj.onOff(obj.Session.Zone>0 && ~isClassifier);
             obj.ProjectRunsMenu.Enable = obj.onOff(~isempty(obj.Session.Project) && ~isClassifier);
             obj.DefineROIMenu.Enable = roiEnabled;
             obj.ImageROIMenu.Enable = roiEnabled; obj.TreeROIMenu.Enable = roiEnabled;

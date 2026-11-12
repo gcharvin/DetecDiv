@@ -1,5 +1,15 @@
 # Intents, evolving pipelines and business-function integration
 
+## Assistant prototype
+
+Open **View > Assistant**, select a project ROI and enter “Show BF and contours, then prepare and validate segmentation for the active ROI.” **Use Example** fills in the request. The local simulated provider recognizes a small set of English and French terms. The assistant shows existing visible label layers as contours, or selects the sole label layer if none are visible. It reports missing or ambiguous layers. **Open Pipeline** shows the draft. The full validation report is available under **Settings > Checks** in Pipeline.
+
+Segmentation and **Process > Prepare Active ROI Segmentation** share the same command. It creates an independent, in-memory draft targeting the selected FOV and ROI, with one CellposeSAM node, the detected BF or phase-contrast channel, package defaults and frame-local instance masks. The run uses existing ROI images and skips existing outputs by default. The usual dry-run checks the pipeline with GUI prompts disabled. Save or execution uses the standard Pipeline workflow. Dry-run success checks configuration and prerequisites inspected by the validator. Runtime and model execution are checked during actual execution.
+
+`AssistantIntent.resolve` calls a provider once with instructions, the current user prompt, a JSON Schema containing one action enum and configurable input/output budgets. The provider returns a completion flag and the action JSON. The assistant validates the response before dispatch. Detective resolves the target and module parameters locally and formats the result. Chat history, pixels and project metadata stay in Detective. `detecdiv_ui` accepts an `AssistantProvider` function handle and an `AssistantBudget` struct with `inputTokens` and `outputTokens`.
+
+The prototype defaults to an input budget of 1,024 and an output budget of 128. It charges one unit per UTF-8 byte of the local serialized request or reply as a conservative size check. A network adapter should account for its own protocol overhead and model token usage. The output budget maps to `max_output_tokens` for [OpenAI Responses](https://developers.openai.com/api/docs/guides/token-counting) and `max_tokens` for [Cohere Chat V2](https://docs.cohere.com/v2/reference/chat). Both adapters should reject incomplete responses and return the same action contract. The shipped provider is simulated. `detecdivui.assistantTest()` exercises the contract, the docked controls, ROI scoping and the shared dry-run.
+
 Design from Gilles's UI discussion, 4 November 2026. The first implementation now provides metadata-only proposals, graph deltas and independent editable drafts. Automatic execution remains a later tranche. “Segment Cells” is an example of the general interaction, not a selected implementation priority.
 
 ## Implemented first tranche

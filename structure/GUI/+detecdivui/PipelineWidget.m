@@ -810,6 +810,34 @@ classdef PipelineWidget < handle
             obj.draftNotice();
             detecdivui.Callback.call(obj.OnChanged);
         end
+        function [template,ok,report] = prepareRoiSegmentation(obj,session,position,zone,channel)
+            assert(~obj.Busy,'detecdivui:PipelineBusy','Wait for the current pipeline check to finish.');
+            assert(isequal(obj.Session,session) && session.Position==position && session.Zone==zone, ...
+                'detecdivui:AssistantTargetChanged','The active ROI changed. Send the request again.');
+            assert(isempty(obj.AdvancedEditor) || ~isvalid(obj.AdvancedEditor), ...
+                'detecdivui:PlannerEditor','Close the advanced editor before preparing segmentation.');
+            spec = cellposesam.executionSpec();
+            params = spec.defaults;
+            params.pkg = 'cellposesam'; params.channels = {channel}; params.trackInstances = false;
+            template = pipeline();
+            names = cellfun(@(item)item.strid,obj.Templates,'UniformOutput',false);
+            template.strid = matlab.lang.makeUniqueStrings('ROI_Segmentation',names,namelengthmax);
+            template.description = 'CellposeSAM segmentation of the selected ROI';
+            template.nodes = struct('id','segment','name','CellposeSAM','type','classifier', ...
+                'pkg','cellposesam','func','cellposesam.classify','enabled',true,'params',params);
+            settings = detecdivui.RunSetup.defaults();
+            settings.fovs = num2str(position); settings.rois = num2str(zone);
+            settings.description = template.description;
+            obj.RunPicker.Value = 'draft';
+            obj.addTemplate(template);
+            assert(isequal(obj.Template,template) && isequal(obj.Session,session) && ...
+                session.Position==position && session.Zone==zone, ...
+                'detecdivui:AssistantTargetChanged','The active ROI or pipeline changed. Send the request again.');
+            obj.Draft.configure(settings); obj.Setup.load(settings);
+            obj.Scope.Value = 'Run selection';
+            obj.selectCompactView('pipeline'); obj.updateGraph();
+            [ok,report] = obj.check('dry');
+        end
         function [ok,report] = check(obj,mode)
             ok = false; report = struct();
             if ~obj.syncAdvanced(), return; end
