@@ -107,6 +107,7 @@ classdef Viewer < handle
         TracksTab
         EditTracksMenu
         AnnotationSelection = []
+        MaskPickPoint = []
         EditContoursMenu
         SaveMasksMenu
         ImageMenu
@@ -1192,6 +1193,7 @@ classdef Viewer < handle
             draft = obj.Masks.draftFor(c.roi,channel,c.project);
         end
         function rememberAnnotation(obj,source,channel,frame,label,tool,family)
+            if ~strcmp(tool,'image'), obj.MaskPickPoint = []; end
             previous = obj.AnnotationSelection;
             obj.AnnotationSelection = struct('roi',source,'project',obj.Session.Project, ...
                 'channel',channel,'frame',frame,'label',label,'tool',tool);
@@ -2548,7 +2550,8 @@ classdef Viewer < handle
                     'Escape','Cancel stroke / return to Select','Masks'; ...
                     '[ / ]','Decrease / increase brush radius','Masks'; ...
                     'Shift or Ctrl + drag','Erase with the brush','Masks'; ...
-                    'Click / double-click','Select mask / select assigned track','Masks'}];
+                    'Click','Select mask','Masks'; ...
+                    'Double-click','Fill holes in Brush / select assigned track in Select','Masks'}];
             end
             if obj.hasTracksWidget()
                 rows = [rows; {'Delete','Delete selected contour on this frame','Tracks'; ...
@@ -2760,7 +2763,9 @@ classdef Viewer < handle
                 scale = min(ax.InnerPosition(3:4) ./ [diff(ax.XLim) diff(ax.YLim)]);
                 radius = 0;
                 if isfinite(scale) && scale > 0, radius = 5 / scale; end
-                [hit,label] = obj.maskAtPoint(context,point,radius);
+                point = reshape(point,1,2);
+                [hit,label,position,count] = obj.maskAtPoint(context,point,radius);
+                obj.MaskPickPoint = point;
                 if hit > 0, index = hit; end
             end
             layers = obj.DisplayModel.Layers;
@@ -2785,23 +2790,24 @@ classdef Viewer < handle
                 if label > 0 && ~obj.Host.isWidgetVisible('Objects')
                     obj.Host.openObjects(false);
                 end
+                if count > 1
+                    obj.widgetEvent('status',sprintf('%s · Mask %d (%d/%d) · Click again to cycle', ...
+                        layers(index).name,label,position,count));
+                end
             end
         end
-        function [index,label] = maskAtPoint(obj,context,point,radius)
-            index = 0; label = 0;
+        function [index,label,position,count] = maskAtPoint(obj,context,point,radius)
+            index = 0; label = 0; position = 0; count = 0;
             if any(~isfinite(point)), return; end
             layers = obj.DisplayModel.Layers;
             candidates = find([layers.visible] & ismember({layers.name},context.masks));
-            center = round(point); nearest = inf;
-            % Display composites indexed layers in list order.
+            hits = zeros(numel(candidates),4);
+            % Break ties in the same order as the image composite.
             for k = fliplr(candidates)
-                if layers(k).opacity == 0 && strcmp(obj.DisplayModel.labelStyle(k).mode,'Fill'), continue; end
+                hasContours = ~strcmp(obj.DisplayModel.labelStyle(k).mode,'Fill');
+                if layers(k).opacity == 0 && ~hasContours, continue; end
                 mask = obj.DisplayModel.read(k,context.frame);
                 extent = [size(mask,2) size(mask,1)];
-                if all(center >= 1 & center <= extent) && mask(center(2),center(1)) > 0
-                    index = k; label = double(mask(center(2),center(1)));
-                    return;
-                end
                 first = max(1,ceil(point-radius-.5));
                 last = min(extent,floor(point+radius+.5));
                 [rows,cols] = find(mask(first(2):last(2),first(1):last(1)) > 0);
@@ -2810,10 +2816,36 @@ classdef Viewer < handle
                 rows = rows + first(2) - 1;
                 distances = hypot(max(0,abs(cols-point(1))-.5),max(0,abs(rows-point(2))-.5));
                 [distance,at] = min(distances);
-                if distance <= radius && distance < nearest
-                    index = k; label = double(mask(rows(at),cols(at))); nearest = distance;
+                priority = 2;
+                if hasContours
+                    pixels = mask(sub2ind(size(mask),rows,cols));
+                    edge = rows == 1 | rows == extent(2) | cols == 1 | cols == extent(1) | ...
+                        pixels ~= mask(sub2ind(size(mask),max(1,rows-1),cols)) | ...
+                        pixels ~= mask(sub2ind(size(mask),min(extent(2),rows+1),cols)) | ...
+                        pixels ~= mask(sub2ind(size(mask),rows,max(1,cols-1))) | ...
+                        pixels ~= mask(sub2ind(size(mask),rows,min(extent(1),cols+1)));
+                    edgeDistances = hypot(cols-point(1),rows-point(2));
+                    edgeDistances(~edge) = inf;
+                    [edgeDistance,edgeAt] = min(edgeDistances);
+                    if edgeDistance <= radius
+                        distance = edgeDistance; at = edgeAt; priority = 1;
+                    end
                 end
+                if distance > radius, continue; end
+                count = count + 1;
+                hits(count,:) = [k,double(mask(rows(at),cols(at))),priority,distance];
             end
+            if count == 0, return; end
+            hits = sortrows(hits(1:count,:),[3 4]);
+            position = 1;
+            previous = obj.selectedAnnotation();
+            if count > 1 && ~isempty(previous) && strcmp(previous.tool,'image') && ...
+                    strcmp(previous.channel,obj.activeLayer()) && ...
+                    ~isempty(obj.MaskPickPoint) && norm(point-obj.MaskPickPoint) <= radius
+                at = find(strcmp({layers(hits(:,1)).name},previous.channel).' & hits(:,2) == previous.label,1);
+                if ~isempty(at), position = mod(at,count)+1; end
+            end
+            index = hits(position,1); label = hits(position,2);
         end
         function drawRegions(obj,ax,layer)
             regions = obj.Session.referenceRegions();

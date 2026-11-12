@@ -65,6 +65,7 @@ viewer.Masks.action('fill'); assert(~viewer.Masks.current().Dirty);
 message = findall(viewer.widgetFigure('Objects'),'Tag','mask-status'); assert(contains(message.Text,'Save or discard'));
 viewer.closeContourTool(); viewer.selectDisplayLayer('Mask'); viewer.openContourTool(); viewer.Masks.select(5,21);
 d.edit(4,'paint',[15 15],5,1,false); viewer.contourChanged();
+tool = findall(viewer.Figure,'Tag','mask-tool'); tool.Value = 'Select';
 viewer.Masks.mouseDown(viewer.roiAxes(),[5 21],'open',{});
 status = findall(viewer.Figure,'Tag','status');
 messageText = ''; if ~isempty(status), messageText = status.Text; end

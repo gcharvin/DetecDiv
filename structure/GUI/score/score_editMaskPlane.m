@@ -33,7 +33,11 @@ switch action
         out(out == label) = 0;
     case 'fill'
         assert(label > 0,'score:MaskLabel','Select an object first.');
-        coverage = imfill(mask == label,'holes');
+        if isempty(geometry)
+            coverage = imfill(mask == label,'holes');
+        else
+            coverage = score_fillMaskComponent(mask,label,geometry(1),geometry(2));
+        end
         if ~overwrite, coverage = coverage & (mask == 0 | mask == label); end
         out(coverage) = cast(label,'like',mask);
     otherwise

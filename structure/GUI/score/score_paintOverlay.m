@@ -590,7 +590,7 @@ if objLabel==0
 end
 
 if fillHoles
-    [filledComponent, changed] = clickedComponentFilledMask( ...
+    [filledComponent, changed] = score_fillMaskComponent( ...
         currentMask, objLabel, xinit, yinit);
     if changed
         % Preserve the historic behavior: an enclosed region becomes part
@@ -650,24 +650,6 @@ app.ImageFigure.Name = ['ROI:' char(app.SelectedObjectRoiId) ...
 % Attacher le menu après le premier rendu.
 cm = buildDisplayContextMenu(app.ImageFigure, app, roi, channelIdx, pix, frm);
 app.SelectedObjectRectangle.UIContextMenu = cm;
-end
-
-function [filled, changed] = clickedComponentFilledMask(mask, objLabel, x, y)
-% Return the hole-filled connected component at the clicked pixel.
-filled = false(size(mask));
-changed = false;
-bw = (mask == objLabel);
-cc = bwconncomp(bw, 8);
-clickedPixel = sub2ind(size(bw), y, x);
-for k = 1:cc.NumObjects
-    component = false(size(bw));
-    component(cc.PixelIdxList{k}) = true;
-    if component(clickedPixel)
-        filled = imfill(component, 'holes');
-        changed = any(filled(:) & ~component(:));
-        return;
-    end
-end
 end
 
 function updateFilledComponentOverlay(app, filled, objLabel)

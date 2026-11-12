@@ -4,13 +4,15 @@ if nargin < 1, previewPath = ''; end
 folder = tempname; mkdir(folder); clean = onCleanup(@()rmdir(folder,'s'));
 project = shallow(); project.io.file = 'Contour test'; project.fov.id = 'Position';
 r = roi('Cells',[1 1 32 32]); r.path = folder;
-r.image = zeros(32,32,2,3,'uint16'); r.image(:,:,1,:) = repmat(uint16(magic(32)),1,1,1,3);
+r.image = zeros(32,32,3,3,'uint16'); r.image(:,:,1,:) = repmat(uint16(magic(32)),1,1,1,3);
 r.image(5:18,5:18,2,:) = 1; r.image(10:12,10:12,2,:) = 0;
-r.channelid = [1 2]; r.display.channel = {'BF','Mask'};
-r.display.intensity = [1 1 1;0 0 0]; r.display.rgb = ones(2,3);
-r.display.selectedchannel = [true true]; r.display.indexed = [false true];
-r.display.alpha = [1 .4]; r.display.contour = [false false]; r.display.width = [1 1];
-r.display.displaylim = repmat([0;1],1,2); source = r.image;
+r.image(21:26,5:10,2,1) = 1; r.image(23:24,7:8,2,1) = 0;
+r.image(3:20,3:20,3,:) = 2;
+r.channelid = [1 2 3]; r.display.channel = {'BF','Mask','Overlay'};
+r.display.intensity = [1 1 1;0 0 0;0 0 0]; r.display.rgb = ones(3,3);
+r.display.selectedchannel = [true true false]; r.display.indexed = [false true true];
+r.display.alpha = [1 .4 .35]; r.display.contour = [false false false]; r.display.width = [1 1 1];
+r.display.displaylim = repmat([0;1],1,3); source = r.image;
 project.fov.roi = r;
 viewer = detecdiv_ui(project,'Visible','off','DiscoverWorkspace',false, ...
     'LayoutFile','','AutoSaveLayout',false,'RecentProjectsFile','','RecentPipelinesFile','');
@@ -31,6 +33,19 @@ assert(isempty(viewer.Masks) && isequal(r.image,source));
 detecdivui.Callback.call(image.ButtonDownFcn,image,struct('IntersectionPoint',[4.49 7 0]));
 selection = viewer.selectedAnnotation();
 assert(selection.label==1 && isempty(viewer.Masks) && isequal(r.image,source));
+% A contour below another visible mask can be picked without hiding either layer.
+viewer.DisplayModel.setVisible(3,true);
+viewer.DisplayModel.setLabelStyle(2,'Fill + Contours',1);
+viewer.selectDisplayLayer('BF');
+image = findall(viewer.roiAxes(),'Type','image');
+edgeClick = struct('IntersectionPoint',[5 7 0]);
+for name = {'Mask','Overlay','Mask'}
+    detecdivui.Callback.call(image.ButtonDownFcn,image,edgeClick);
+    assert(strcmp(viewer.activeLayer(),name{1}) && strcmp(viewer.selectedAnnotation().channel,name{1}));
+    assert(viewer.DisplayModel.Layers(2).visible && viewer.DisplayModel.Layers(3).visible);
+end
+assert(isempty(viewer.Masks) && isequal(r.image,source));
+viewer.DisplayModel.setVisible(3,false);
 oldDown = viewer.Figure.WindowButtonDownFcn;
 % The selected layer may be hidden or set to display contours alone.
 viewer.DisplayModel.setVisible(2,false);
@@ -76,10 +91,23 @@ tool.Value = 'Brush';
 widget.mouseDown(ax,[7 7],'normal',{}); widget.mouseUp([7 7]);
 assert(label.Value==1 && ~draft.Dirty);
 widget.mouseDown(ax,[7 7],'open',{});
+plane = draft.read(1);
+assert(plane(11,11)==1 && plane(23,7)==0 && isequal(r.image,source));
+assert(numel(draft.UndoStack)==1);
+widget.action('undo'); assert(~draft.Dirty);
+tool.Value = 'Select';
+widget.mouseDown(ax,[7 7],'open',{});
 status = findall(viewer.Figure,'Tag','status');
 assert(widget.Active && contains(status.Text,'Mask 1 has no assigned track'));
+tool.Value = 'Brush';
 widget.mouseDown(ax,[24 7],'normal',{}); widget.mouseUp([24 7]);
+assert(label.Value==0 && ~draft.Dirty && isempty(draft.UndoStack));
+assert(isempty(findall(ax,'Tag','mask-selection')));
+widget.mouseDown(ax,[24 7],'normal',{}); widget.mouseMove([27 7]); widget.mouseUp([27 7]);
+painted = draft.read(1);
 widget.mouseDown(ax,[24 16],'normal',{}); widget.mouseUp([24 16]);
+assert(label.Value==0 && numel(draft.UndoStack)==1 && isequal(draft.read(1),painted));
+widget.mouseDown(ax,[24 16],'normal',{}); widget.mouseMove([27 16]); widget.mouseUp([27 16]);
 plane = draft.read(1);
 assert(plane(7,7)==1 && plane(7,24)==2 && plane(16,24)==3);
 widget.action('undo'); widget.action('undo');
@@ -103,10 +131,9 @@ send(window,'ArrowRight',false); settle();
 frame = findall(viewer.Figure,'Tag','frame-number'); assert(frame.Value==2);
 assert(draft.Masks(11,11,1,2)==0);
 assert(isempty(findall(viewer.roiAxes(),'Tag','mask-selection')));
-% Native polygon geometry uses source-pixel coordinates, including zoom.
-ax = viewer.roiAxes(); shape = drawpolygon(ax,'Position',[22 22;28 22;28 28;22 28]);
-coverage = createMask(shape); delete(shape);
-draft.edit(2,'draw',coverage,2,3,false); viewer.contourChanged();
+% Brush starts a new label on background on the new frame.
+ax = viewer.roiAxes();
+widget.mouseDown(ax,[25 25],'normal',{}); widget.mouseMove([28 25]); widget.mouseUp([28 25]);
 assert(draft.Masks(25,25,1,2)==2 && isequal(r.image,source));
 viewer.closeContourTool(); assert(~widget.Active && isequal(viewer.Figure.WindowButtonDownFcn,oldDown));
 assert(strcmp(toolbar.Visible,'off'));
@@ -145,7 +172,7 @@ button = findall(groot,'Tag','mask-close-discard'); assert(isscalar(button));
 button.ButtonPushedFcn(button,[]);
 assert(~isvalid(viewer) && r.image(8,25,2,3)==3);
 delete(viewer); clear cleanup;
-disp('Contour test passed: native assistant, labels, holes, polygon mask, keyboard undo/delete/opacity/frame, isolated drafts, Done, float/redock and H5 save.');
+disp('Contour test passed: overlapping mask selection, brush labels, holes, keyboard undo/delete/opacity/frame, isolated drafts, Done, float/redock and H5 save.');
 end
 function window = imageWindow(viewer)
 windows = matlab.internal.webwindowmanager.instance.windowList;

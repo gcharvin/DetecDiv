@@ -18,7 +18,6 @@ classdef MaskWidget < handle
         Label
         SelectionFrame = 0
         Tool
-        Shape
         Radius
         Overwrite
         Status
@@ -46,9 +45,9 @@ classdef MaskWidget < handle
             if isfield(prefs,'painting_left_brush_radius'), radius = prefs.painting_left_brush_radius;
             elseif isfield(prefs,'painting_normal_brush_radius'), radius = prefs.painting_normal_brush_radius; end
             radius = min(256,max(1,round(double(radius))));
-            grid = uigridlayout(parent,[10 1]); grid.Padding = [6 6 6 6];
+            grid = uigridlayout(parent,[9 1]); grid.Padding = [6 6 6 6];
             grid.Scrollable='on';
-            grid.RowHeight = {24,28,28,28,28,28,24,'1x',28,24};
+            grid.RowHeight = {24,28,28,28,28,24,'1x',28,24};
             header = uigridlayout(grid,[1 2]); header.Padding = [0 0 0 0]; header.ColumnWidth = {'1x',110};
             obj.Target = uilabel(header,'Text','','Interpreter','none','Tag','mask-target');
             uibutton(header,'Text','← Annotations','Tag','mask-done','Tooltip','Return to Annotations and keep mask drafts', ...
@@ -57,48 +56,40 @@ classdef MaskWidget < handle
             obj.Provider = uidropdown(parent,'Visible','off','Items',{'—'},'Tag','mask-provider', ...
                 'Tooltip','Authoritative mask provider resolved by Score', ...
                 'ValueChangedFcn',@(~,~)obj.providerChanged());
-            row = uigridlayout(grid,[1 3]); row.Padding = [0 0 0 0]; row.ColumnWidth = {45,'1x',70};
+            row = uigridlayout(grid,[1 2]); row.Padding = [0 0 0 0]; row.ColumnWidth = {45,'1x'};
             labelTitle=uilabel(row,'Text','Label');
             obj.Label = uieditfield(row,'numeric','Value',0,'Limits',[0 65535],'RoundFractionalValues','on', ...
                 'Tag','mask-label','Tooltip','Mask label, distinct from track ID', ...
                 'ValueChangedFcn',@(~,~)obj.selectCurrentLabel());
-            newLabelButton=uibutton(row,'Text','New Label','ButtonPushedFcn',@(~,~)obj.newLabel());
-            obj.LabelControls={labelTitle,obj.Label,newLabelButton};
+            obj.LabelControls={labelTitle,obj.Label};
             obj.Palette=uidropdown(row,'Visible','off','Items',{'Unlabeled'},'ItemsData',0, ...
                 'Tag','mask-class','Tooltip','GT class to paint; Unlabeled clears annotations', ...
                 'ValueChangedFcn',@(~,~)obj.classChanged());
-            obj.Palette.Layout.Row=1; obj.Palette.Layout.Column=[1 3];
+            obj.Palette.Layout.Row=1; obj.Palette.Layout.Column=[1 2];
             row.RowHeight={'1x'};
             obj.Tool = uidropdown(toolbar,'Items',{'Brush','Eraser','Select'},'Tag','mask-tool', ...
-                'Tooltip','Click a mask to pick its label. Drag to paint. Shift or Ctrl drag erases. Double-click an assigned mask to select its track.', ...
+                'Tooltip','Click a mask to select it or click the background to clear selection. In Brush, drag to paint or double-click to fill holes.', ...
                 'ValueChangedFcn',@(~,~)obj.Viewer.stopImageNavigation());
             obj.Radius = uieditfield(toolbar,'numeric','Value',radius,'Limits',[1 256], ...
                 'RoundFractionalValues','on','Tag','mask-radius','Tooltip','Brush radius in image pixels ([ / ])');
             uibutton(toolbar,'Text','Fill Holes','Tag','mask-fill','Tooltip',['Fill holes in the selected mask (' upper(obj.FillKey) ')'], ...
                 'ButtonPushedFcn',@(~,~)obj.action('fill'));
-            row = uigridlayout(grid,[1 2]); row.Padding = [0 0 0 0]; row.ColumnWidth = {'1x',75};
-            obj.Shape = uidropdown(row,'Items',{'Polygon','Freehand'},'Tag','mask-shape');
-            uibutton(row,'Text','Draw','Tag','mask-draw','Tooltip','Double-click to finish; Escape cancels', ...
-                'ButtonPushedFcn',@(~,~)obj.draw(false));
-            row = uigridlayout(grid,[1 2]); row.Padding = [0 0 0 0];
-            uibutton(row,'Text','Edit Contour','Tag','mask-edit','Tooltip','Move contour vertices; double-click to apply', ...
-                'ButtonPushedFcn',@(~,~)obj.draw(true));
-            uibutton(row,'Text','Delete','Tag','mask-delete','Tooltip','Delete selected label on this frame only', ...
+            uibutton(grid,'Text','Delete','Tag','mask-delete','Tooltip','Delete selected label on this frame only', ...
                 'ButtonPushedFcn',@(~,~)obj.action('delete'));
             row = uigridlayout(grid,[1 2]); row.Padding = [0 0 0 0];
             uibutton(row,'Text','Undo','Tag','mask-undo','ButtonPushedFcn',@(~,~)obj.action('undo'));
             uibutton(row,'Text','Redo','Tag','mask-redo','ButtonPushedFcn',@(~,~)obj.action('redo'));
             obj.Overwrite = uicheckbox(grid,'Text','Overwrite other labels','Value',false,'Tag','mask-overwrite');
             row = uigridlayout(grid,[1 2]); row.Padding = [0 0 0 0];
-            row.Layout.Row = 9;
+            row.Layout.Row = 8;
             uibutton(row,'Text','Save Edits','Tag','mask-save','Tooltip','Save masks, tracks and annotation lifecycle data', ...
                 'ButtonPushedFcn',@(~,~)obj.action('save'));
             uibutton(row,'Text','Discard','Tag','mask-discard','Tooltip','Discard this provider draft', ...
                 'ButtonPushedFcn',@(~,~)obj.action('discard'));
             obj.Status = uilabel(grid,'Text','Ready','Interpreter','none','Tag','mask-status');
-            obj.Status.Layout.Row = 10;
+            obj.Status.Layout.Row = 9;
             obj.Progress = detecdivui.Progress(grid,obj.Status,'mask-progress');
-            grid.RowHeight = {24,28,28,28,28,28,24,'1x',28,24};
+            grid.RowHeight = {24,28,28,28,28,24,'1x',28,24};
         end
         function keys = shortcuts(obj)
             keys = [{'delete','escape','uparrow','downarrow',obj.FillKey},obj.AlphaKeys,{'[',']'}];
@@ -315,41 +306,6 @@ classdef MaskWidget < handle
             if x < 1 || y < 1 || x > size(mask,2) || y > size(mask,1), return; end
             obj.Label.Value = double(mask(y,x)); obj.selectCurrentLabel();
         end
-        function draw(obj,editing)
-            shape = [];
-            try
-                d = obj.current(); c = obj.Viewer.contourContext(); ax = obj.Viewer.roiAxes();
-                obj.assertEditable(d,false);
-                mask = d.read(c.frame); holes = false(size(mask));
-                if obj.Label.Value == 0 && ~obj.Semantic, obj.newLabel(); end
-                label = obj.Label.Value; args = {};
-                assert(~obj.Semantic || label>0,'detecdivui:SemanticClass','Choose a class before drawing; use Eraser to clear annotations.');
-                if editing
-                    assert(obj.SelectionFrame == c.frame,'detecdivui:MaskSelection','Select a mask on this frame first.');
-                    selected = mask == label; components = bwconncomp(selected);
-                    assert(components.NumObjects == 1,'detecdivui:MaskComponents', ...
-                        'Select one connected object. Use Brush for objects with multiple components.');
-                    b = bwboundaries(selected,'noholes'); args = {'Position',fliplr(b{1})};
-                    holes = imfill(selected,'holes') & ~selected;
-                end
-                guard = obj.Viewer.beginROIGesture(); %#ok<NASGU>
-                if strcmp(obj.Shape.Value,'Freehand'), shape = drawfreehand(ax,args{:},'Color',[1 .7 .1]);
-                else, shape = drawpolygon(ax,args{:},'Color',[1 .7 .1]); end
-                if isempty(shape) || ~isvalid(shape), return; end
-                if editing, wait(shape); end
-                if ~isvalid(shape), return; end
-                afterContext = obj.Viewer.contourContext();
-                assert(isequal(c.roi,afterContext.roi) && c.frame == afterContext.frame, ...
-                    'detecdivui:MaskContext','View changed; contour was not applied.');
-                coverage = createMask(shape) & ~holes; delete(shape); shape = [];
-                action = 'draw'; if editing, action = 'replace'; end
-                d.edit(c.frame,action,coverage,label,obj.Radius.Value,obj.Overwrite.Value);
-                obj.SelectionFrame = c.frame;
-                clear guard; obj.Viewer.contourChanged();
-            catch err, obj.status(err.message);
-            end
-            if ~isempty(shape) && isvalid(shape), delete(shape); end
-        end
         function delete(obj)
             obj.deleteResolution();
             obj.setActive(false); obj.clearOutline();
@@ -499,7 +455,15 @@ classdef MaskWidget < handle
                 if any(point < 1) || point(1) > size(mask,2) || point(2) > size(mask,1), return; end
                 clicked = double(mask(point(2),point(1)));
                 if strcmp(selectionType,'open')
-                    obj.selectTrack(clicked,d,c.frame);
+                    if strcmp(obj.Tool.Value,'Brush') && clicked > 0
+                        obj.assertEditable(d,false);
+                        d.edit(c.frame,'fill',point,clicked,obj.Radius.Value,obj.Overwrite.Value);
+                        obj.Label.Value = clicked;
+                        obj.SelectionFrame = c.frame;
+                        obj.Viewer.contourChanged();
+                    elseif strcmp(obj.Tool.Value,'Select')
+                        obj.selectTrack(clicked,d,c.frame);
+                    end
                     return;
                 end
                 modifierErase = any(ismember(modifiers,{'shift','control'}));
@@ -515,7 +479,7 @@ classdef MaskWidget < handle
                     'radius',obj.Radius.Value,'overwrite',obj.Overwrite.Value,'axes',ax, ...
                     'before',mask,'preview',mask,'image',[]);
                 fig.Pointer = 'cross';
-                if erase || clicked == 0, obj.previewStroke(point); end
+                if erase, obj.previewStroke(point); end
             catch err, obj.cancelStroke(); obj.status(err.message);
             end
         end

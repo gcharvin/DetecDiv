@@ -10,23 +10,25 @@ Object families remain an internal compatibility concept in the cell model.
 Select the mask layer in Display. Annotations follows that selection and lists
 the current frame's regions, exact track IDs, parents and states. There is no
 second layer or family selector in Masks/Tracks. The same contextual tools work
-on project ROIs and classifier ROIs. Masks supports painting, erasing, drawing
-and contour editing; Tracks supports explicit assignment, linking and lineage.
+on project ROIs and classifier ROIs. Masks supports brush painting, erasing
+and filling holes. Tracks supports explicit assignment, linking and lineage.
 They share one provider draft, Undo/Redo, Discard and Save Edits.
 
 Click a visible mask in Image to select its Display layer and highlight the
-frame-local label. Where masks overlap, the uppermost visible layer wins.
+frame-local label. Click a visible contour to pick its mask through an overlapping
+fill, or click again at the same location to cycle through the overlapping masks.
 
 Turn **Paint** on in Annotations to edit the selected layer. Turning it off
 returns to mask selection and keeps unsaved edits available for **Save Edits**.
 Painting shows the contextual toolbar above the image. Brush is the
-initial tool. Click a mask to pick its frame-local label, or drag to paint
-with the disk brush. Starting on empty pixels creates a new label for instance
-masks. A stroke previews the affected pixels and creates one
+initial tool. Click a mask to pick its frame-local label or click the background
+to clear selection. Drag with the disk brush to paint. Starting a stroke on
+empty pixels creates a new label for instance masks. A stroke previews the affected pixels and creates one
 undo entry on release. Shift or Ctrl held at the start of a stroke erases.
 Use **[ / ]** to resize the brush and **K** (the default Score shortcut) to
 fill holes in the selected mask. A solid amber outline identifies **Mask N**
-on its selected frame. Double-click an assigned mask to select **Track N**
+on its selected frame. In **Brush**, double-click a mask to fill holes in the
+connected component under the cursor. In **Select**, double-click an assigned mask to select **Track N**
 with a dashed cyan outline that follows its identity across frames.
 
 Parentage is part of the ordinary Image rendering, including read-only review,
