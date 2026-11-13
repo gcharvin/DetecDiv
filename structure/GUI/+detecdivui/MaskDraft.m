@@ -89,7 +89,7 @@ classdef MaskDraft < handle
                 (isequal(obj.Baseline,state.baseline) || isequal(obj.Baseline,state.masks)), ...
                 'detecdivui:MaskRecoveryConflict','Recovery belongs to another ROI/provider or conflicts with its current pixels.');
             if isfield(state,'model')
-                assert(isequal(obj.Model,state.baselineModel) || isequal(obj.Model,state.model), ...
+                assert(isequaln(obj.Model,state.baselineModel) || isequaln(obj.Model,state.model), ...
                     'detecdivui:TrackRecoveryConflict','Recovery conflicts with the current cellular model.');
                 if isfield(state.model,'schema_version'), cellModel.validate(state.model,'Throw',true); end
                 obj.WorkingModel = state.model;
@@ -101,9 +101,9 @@ classdef MaskDraft < handle
             if obj == other || ~isequal(obj.Source,other.Source) || strcmp(obj.Channel,other.Channel), return; end
             assert(isequal(obj.Source.image(:,:,obj.Pix,:),obj.Baseline), ...
                 'detecdivui:MaskConflict','Another provider save changed this draft target.');
-            if ~isequal(obj.WorkingModel,obj.Model), return; end % Preserve conflicting model edits for explicit resolution.
+            if ~isequaln(obj.WorkingModel,obj.Model), return; end % Preserve conflicting model edits for explicit resolution.
             history = [obj.UndoStack obj.RedoStack];
-            if ~isequal(obj.Model,obj.Source.cellModel) && any(cellfun(@(item)strcmp(item.kind,'model'),history))
+            if ~isequaln(obj.Model,obj.Source.cellModel) && any(cellfun(@(item)strcmp(item.kind,'model'),history))
                 % Old whole-model snapshots cannot undo a different provider's committed edits.
                 obj.UndoStack = {}; obj.RedoStack = {};
             end
@@ -111,10 +111,10 @@ classdef MaskDraft < handle
             obj.PreviewCache = []; obj.Files = obj.fileState();
         end
         function yes = matchesSource(obj)
-            yes = isequal(obj.Source.image(:,:,obj.Pix,:),obj.Baseline) && isequal(obj.Source.cellModel,obj.Model);
+            yes = isequal(obj.Source.image(:,:,obj.Pix,:),obj.Baseline) && isequaln(obj.Source.cellModel,obj.Model);
         end
         function yes = hasModelEdits(obj)
-            yes = ~isequal(obj.WorkingModel,obj.Model);
+            yes = ~isequaln(obj.WorkingModel,obj.Model);
         end
         function yes = historyTouchesModel(obj,action)
             stack = obj.UndoStack; if strcmp(action,'redo'), stack = obj.RedoStack; end
@@ -185,7 +185,7 @@ classdef MaskDraft < handle
             source = obj.Source;
             assert(isequal(source.findChannelID(obj.Channel),obj.Pix),'detecdivui:MaskMapping', ...
                 'The ROI channel mapping changed. Reopen the authoritative ROI before saving.');
-            assert(isequal(source.image(:,:,obj.Pix,:),obj.Baseline) && isequal(source.cellModel,obj.Model), ...
+            assert(isequal(source.image(:,:,obj.Pix,:),obj.Baseline) && isequaln(source.cellModel,obj.Model), ...
                 'detecdivui:MaskConflict','This ROI changed in another tool. Keep the draft and resolve the conflict before saving.');
             assert(isequal(obj.Files,obj.fileState()),'detecdivui:MaskDiskConflict', ...
                 'ROI files changed outside this editor. Keep the draft and reopen the authoritative ROI before saving.');
@@ -205,7 +205,7 @@ classdef MaskDraft < handle
             frames = find(any(reshape(obj.Masks ~= obj.Baseline,[],size(obj.Masks,4)),1));
             if obj.SaveFailed, frames = 1:size(obj.Masks,4); end
             obj.syncModels(scratch,frames);
-            if ~isequal(obj.WorkingModel,obj.Model), frames = 1:size(obj.Masks,4); end
+            if ~isequaln(obj.WorkingModel,obj.Model), frames = 1:size(obj.Masks,4); end
             [manifest,~] = annotationManager.readManifest(scratch);
             % Conservatively invalidate approved bundles dependent on this ROI.
             for k = 1:numel(manifest.entries)
@@ -257,7 +257,7 @@ classdef MaskDraft < handle
     methods (Access = private)
         function updateDirty(obj)
             obj.PreviewCache = [];
-            obj.Dirty = obj.SaveFailed || ~isequal(obj.Masks,obj.Baseline) || ~isequal(obj.WorkingModel,obj.Model);
+            obj.Dirty = obj.SaveFailed || ~isequal(obj.Masks,obj.Baseline) || ~isequaln(obj.WorkingModel,obj.Model);
         end
         function push(obj,item)
             obj.UndoStack{end+1} = item; obj.RedoStack = {};
@@ -289,7 +289,7 @@ classdef MaskDraft < handle
             scratch.display = display;
         end
         function commitModel(obj,model,frames,before,after)
-            if isequal(model,obj.WorkingModel) && isempty(frames), return; end
+            if isequaln(model,obj.WorkingModel) && isempty(frames), return; end
             item = struct('kind','model','before',obj.WorkingModel,'after',model, ...
                 'frames',frames,'beforeMasks',{before},'afterMasks',{after});
             obj.push(item); obj.WorkingModel = model;

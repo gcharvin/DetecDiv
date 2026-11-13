@@ -4,6 +4,7 @@ folder=tempname; mkdir(folder); files=onCleanup(@()rmdir(folder,'s'));
 r=roi('Cells',[1 1 30 30]); r.path=folder;
 r.image=zeros(30,30,2,4,'uint16'); r.image(:,:,1,:)=100;
 r.image(4:8,4:8,2,1)=1; r.image(4:8,4:8,2,2)=4;
+r.image(20:24,20:24,2,2)=2;
 r.image(20:24,20:24,2,3)=1;
 r.channelid=1:2; r.display.channel={'Phase','Cells'};
 r.display.indexed=[false true]; r.display.intensity=[1 1 1;0 0 0];
@@ -11,7 +12,10 @@ r.display.rgb=ones(2,3); r.display.selectedchannel=[true true];
 [model,report]=cellModel.fromLegacy(r,'Channels',{'Cells'}); assert(report.validation.ok);
 model.instances.track_id(model.instances.frame==1)=uint64(10);
 model.instances.track_id(model.instances.frame==2)=uint64(10);
+model.instances.track_id(model.instances.frame==2 & model.instances.mask_label==2)=uint64(20);
 model.instances.track_id(model.instances.frame==3)=uint64(20);
+[model,~]=cellModel.setParentTrack(model,1,2,uint64(20),uint64(10));
+model.relations.confidence(1)=NaN;
 r.cellModel=model; r.cellModelInfo.loaded=true;
 p=shallow(); p.io.file='Persistent paint'; p.fov.id='Position'; p.fov.roi=r;
 v=detecdiv_ui(p,'Visible','off','DiscoverWorkspace',false,'LayoutFile','', ...
@@ -19,6 +23,8 @@ v=detecdiv_ui(p,'Visible','off','DiscoverWorkspace',false,'LayoutFile','', ...
 cleanup=onCleanup(@()closeViewer(v));
 v.selectAgentLocation([1 1 1]);
 v.selectDisplayLayer('Cells'); v.openContourTool(); w=v.Masks; d=w.current();
+assert(w.current()==d && ~d.Dirty && ~d.hasModelEdits(), ...
+    'Missing relation confidence must not replace a clean draft.');
 field=findall(v.widgetFigure('Annotations'),'Tag','mask-label');
 ax=v.roiAxes(); w.mouseDown(ax,[5 5],'open',{});
 assert(w.Active && field.Value==1);
