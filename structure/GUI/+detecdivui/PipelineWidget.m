@@ -25,7 +25,6 @@ classdef PipelineWidget < handle
         OnDefineROIs = []
         OnProjectUpdated = []
         OnTemplateOpened = []
-        OnRunsChanged = []
     end
     properties (Access = private)
         Session
@@ -495,7 +494,8 @@ classdef PipelineWidget < handle
             end
         end
         function setContext(obj,session)
-            if ~isempty(obj.Session) && ~isequal(obj.Session.Project,session.Project)
+            changedProject = ~isequal(obj.RunsProject,session.Project);
+            if ~isempty(obj.Session) && changedProject
                 if ~obj.syncAdvanced()
                     obj.NewRun.Enable = 'off'; obj.SettingsButton.Enable = 'off'; obj.SaveRun.Enable = 'off'; return;
                 end
@@ -503,6 +503,14 @@ classdef PipelineWidget < handle
             end
             obj.Session = session;
             project = session.Project;
+            if changedProject && ~isempty(project)
+                runs = detecdivui.ProjectRuns.cached(project);
+                [~,configuredId] = detecdivui.ProjectRuns.configuredPipeline(project);
+                history = arrayfun(@detecdivui.ProjectRuns.pipelineName,runs,'UniformOutput',false);
+                if all(ismember(history,{configuredId,'import_raw_data','define_rois'}))
+                    obj.activateProjectWorkflow(project);
+                end
+            end
             obj.Draft.select(project,obj.Template);
             obj.loadSettings();
             obj.NewRun.Enable = obj.onOff(~isempty(project) && ~isempty(obj.Template));
@@ -516,9 +524,60 @@ classdef PipelineWidget < handle
             if obj.SelectedStep > 0 && ~isempty(obj.Template) && obj.SelectedStep <= numel(obj.Template.nodes)
                 obj.showParams(obj.SelectedStep);
             end
+            previousRuns = obj.RunObjects;
             obj.invalidate(); obj.refreshRuns();
+            if changedProject || ~isequal(previousRuns,obj.RunObjects), obj.refreshLibrary(); end
             obj.updateGraph();
             obj.draftNotice();
+        end
+        function activated = activateProjectWorkflow(obj,project,template)
+            activated = false;
+            if isempty(obj.Session) || ~isequal(obj.Session.Project,project), return; end
+            if nargin < 3 || isempty(template)
+                [path,~] = detecdivui.ProjectRuns.configuredPipeline(project);
+                if isempty(path), return; end
+                try
+                    [template,message] = pipelineLoad(path);
+                    assert(~isempty(template),'detecdivui:ProjectWorkflow','%s',message);
+                catch err
+                    obj.setStatus(['Project workflow: ' err.message]); return;
+                end
+            end
+            if isempty(template), return; end
+            for k = 1:numel(obj.Templates)
+                candidate = obj.Templates{k};
+                if isvalid(candidate) && ~isempty(candidate.path) && ...
+                        detecdivui.RecentPipelines.samePath(candidate.path,template.path)
+                    template = candidate; break;
+                end
+            end
+            obj.addTemplate(template);
+            if ~isequal(obj.Template,template), return; end
+            if isempty(fieldnames(obj.Draft.Settings))
+                settings = detecdivui.RunSetup.defaults();
+                profiles = project.runProfiles;
+                overrides = struct('id',{},'params',{});
+                if isfield(profiles,'dataloading') && isfield(profiles.dataloading,'dataLoader') && ...
+                        isfield(profiles.dataloading.dataLoader,'path')
+                    loader = profiles.dataloading.dataLoader;
+                    settings.rawDataPath = char(string(loader.path));
+                    index = [];
+                    if ~isempty(template.nodes) && isfield(template.nodes,'type')
+                        index = find(strcmpi({template.nodes.type},'dataLoader'),1);
+                    end
+                    if ~isempty(index)
+                        params = struct();
+                        for name = {'path','positionFilter','channelFilter','stackFilter','label'}
+                            if isfield(loader,name{1}), params.(name{1}) = loader.(name{1}); end
+                        end
+                        overrides = struct('id',template.nodes(index).id,'params',params);
+                    end
+                end
+                obj.Draft.import(settings,overrides); obj.loadSettings();
+                if obj.SelectedStep > 0, obj.showParams(obj.SelectedStep); end
+            end
+            obj.selectDraft();
+            activated = true;
         end
         function showRuns(obj)
             obj.refreshRuns(); obj.openSettings('Runs');
@@ -568,6 +627,10 @@ classdef PipelineWidget < handle
             if ~isstruct(data) || ~isfield(data,'kind'), return; end
             if strcmp(data.kind,'recent')
                 template = obj.openRecent(data.path);
+            elseif strcmp(data.kind,'linked')
+                template = obj.openLinkedPipeline(data.link);
+            elseif strcmp(data.kind,'run')
+                obj.selectProjectRun(data.run.runId,data.project);
             elseif strcmp(data.kind,'open') && isvalid(data.template)
                 candidate = data.template;
                 index = find(cellfun(@(p)isequal(p,candidate) || (~isempty(candidate.path) && ...
@@ -1381,7 +1444,7 @@ classdef PipelineWidget < handle
             obj.LibraryOpen = uibutton(buttons,'Text','Open...','Tag','pipeline-library-file', ...
                 'Tooltip','Open a pipeline JSON file','ButtonPushedFcn',@(~,~)obj.openTemplate());
             obj.LibraryTree = uitree(grid,'Tag','pipeline-library', ...
-                'Tooltip','Select an open or recent pipeline', ...
+                'Tooltip','Browse linked, open and recent pipelines', ...
                 'SelectionChangedFcn',{@detecdivui.Callback.event,detecdivui.Callback(obj,'widgetEvent','librarySelect')});
             menu = uicontextmenu(ancestor(grid,'figure'),'Tag','pipeline-recent-menu');
             obj.LibraryCopy = uimenu(menu,'Text','Copy Pipeline Path','Enable','off','Tag','pipeline-library-copy', ...
@@ -1397,16 +1460,46 @@ classdef PipelineWidget < handle
             selected = struct();
             if ~isempty(obj.LibraryTree.SelectedNodes), selected = obj.LibraryTree.SelectedNodes(1).UserData; end
             obj.UpdatingLibrary = true; release = onCleanup(@()obj.endLibraryUpdate());
-            obj.LibraryTree.SelectedNodes = []; delete(obj.LibraryTree.Children);
+            obj.LibraryTree.SelectedNodes = [];
+            drawnow;
+            parent = obj.LibraryTree.Parent;
+            restoreParent = onCleanup(@()obj.restoreLibraryParent(parent));
+            obj.LibraryTree.Parent = [];
+            drawnow;
+            delete(obj.LibraryTree.Children);
+            project = obj.RunsProject;
+            links = detecdivui.ProjectRuns.linkedPipelines(project,obj.RunObjects);
+            linked = [];
+            if ~isempty(project)
+                linked = uitreenode(obj.LibraryTree,'Text','Linked to Project','Tag','pipeline-linked-group');
+                linked.UserData = struct('kind','group','project',project);
+            end
             open = uitreenode(obj.LibraryTree,'Text','Open','Tag','pipeline-open-group'); open.UserData = struct('kind','group');
             recent = uitreenode(obj.LibraryTree,'Text','Recent','Tag','pipeline-recent-group'); recent.UserData = struct('kind','group');
             chosen = [];
+            selectedRun = obj.selectedRun();
+            for k = 1:numel(links)
+                link = links(k);
+                path = ''; if ~isempty(link.paths), path = link.paths{1}; end
+                node = uitreenode(linked,'Text',link.name,'Tag','pipeline-linked-item');
+                node.UserData = struct('kind','linked','link',link,'path',path);
+                if isempty(selectedRun) && ~isempty(obj.Template) && ...
+                        obj.matchesLinkedTemplate(obj.Template,link)
+                    chosen = node;
+                end
+                for run = reshape(link.runs,1,[])
+                    child = uitreenode(node,'Text',obj.linkedRunLabel(run),'Tag','pipeline-linked-run');
+                    child.UserData = struct('kind','run','run',run,'project',project,'path',run.path);
+                    if isequal(run,selectedRun), chosen = child; end
+                end
+            end
             names = cell(1,numel(obj.Templates));
             for k = 1:numel(obj.Templates)
                 if isvalid(obj.Templates{k}), names{k} = char(string(obj.Templates{k}.strid)); end
             end
             for k = 1:numel(obj.Templates)
                 template = obj.Templates{k}; if ~isvalid(template), continue; end
+                if any(arrayfun(@(link)obj.matchesLinkedTemplate(template,link),links)), continue; end
                 name = char(string(template.strid)); if isempty(name), name = 'Untitled Pipeline'; end
                 path = ''; if ~isempty(template.path), path = detecdivui.RecentPipelines.normalizePath(template.path); end
                 if nnz(strcmp(names,template.strid)) > 1 && ~isempty(path), name = obj.disambiguateLibraryName(name,path); end
@@ -1420,7 +1513,9 @@ classdef PipelineWidget < handle
             for path = reshape(obj.RecentPipelines.Paths,1,[])
                 alreadyOpen = any(cellfun(@(p)isvalid(p) && ~isempty(p.path) && ...
                     detecdivui.RecentPipelines.samePath(p.path,path),obj.Templates));
-                if alreadyOpen, continue; end
+                linkedPath = any(arrayfun(@(link)any(cellfun(@(candidate) ...
+                    detecdivui.RecentPipelines.samePath(candidate,path),link.paths)),links));
+                if alreadyOpen || linkedPath, continue; end
                 name = obj.pipelineFileLabel(path);
                 if nnz(strcmp(recentNames,name)) > 1, name = obj.disambiguateLibraryName(name,path); end
                 node = uitreenode(recent,'Text',name,'Tag','pipeline-library-item');
@@ -1428,21 +1523,35 @@ classdef PipelineWidget < handle
                 if isstruct(selected) && isfield(selected,'kind') && strcmp(selected.kind,'recent') && ...
                     detecdivui.RecentPipelines.samePath(path,selected.path), chosen = node; end
             end
+            clear restoreParent;
             expand(open); expand(recent);
-            if ~isempty(chosen), obj.LibraryTree.SelectedNodes = chosen; end
+            if ~isempty(linked), expand(linked); end
+            if ~isempty(chosen)
+                if strcmp(chosen.Tag,'pipeline-linked-run'), expand(chosen.Parent); end
+                if strcmp(chosen.Tag,'pipeline-linked-item'), expand(chosen); end
+                obj.LibraryTree.SelectedNodes = chosen;
+            end
             obj.selectLibraryItem(false);
         end
         function endLibraryUpdate(obj)
             obj.UpdatingLibrary = false;
         end
+        function restoreLibraryParent(obj,parent)
+            if isgraphics(obj.LibraryTree) && isgraphics(parent)
+                obj.LibraryTree.Parent = parent;
+                obj.LibraryTree.Layout.Row = 2;
+            end
+        end
         function selectLibraryItem(obj,activate)
             if nargin < 2, activate = true; end
             if activate && obj.UpdatingLibrary, return; end
             obj.LibraryCopy.Enable = 'off'; obj.LibraryCopy.UserData = '';
-            obj.LibraryTree.Tooltip = 'Select an open or recent pipeline';
+            obj.LibraryTree.Tooltip = 'Browse linked, open and recent pipelines';
+            obj.LibraryCopy.Text = 'Copy Pipeline Path';
             if isempty(obj.LibraryTree.SelectedNodes), return; end
             data = obj.LibraryTree.SelectedNodes(1).UserData;
             if ~isstruct(data) || ~isfield(data,'path'), return; end
+            if strcmp(data.kind,'run'), obj.LibraryCopy.Text = 'Copy Run Folder'; end
             if ~isempty(data.path)
                 obj.LibraryTree.Tooltip = data.path;
                 obj.LibraryCopy.Enable = 'on'; obj.LibraryCopy.UserData = data.path;
@@ -1451,10 +1560,58 @@ classdef PipelineWidget < handle
             end
             if activate, obj.openLibrarySelection(); end
         end
+        function template = openLinkedPipeline(obj,link)
+            template = [];
+            if ~obj.syncAdvanced(), return; end
+            for k = 1:numel(obj.Templates)
+                candidate = obj.Templates{k};
+                if isvalid(candidate) && obj.matchesLinkedTemplate(candidate,link)
+                    template = candidate; break;
+                end
+            end
+            if isempty(template)
+                activity = obj.Progress.begin('Opening linked pipeline...'); %#ok<NASGU>
+                for k = 1:numel(link.paths)
+                    try
+                        candidate = pipelineLoad(link.paths{k});
+                        if ~isempty(candidate) && strcmp(candidate.strid,link.name)
+                            template = candidate; break;
+                        end
+                    catch
+                        % An old source may be unavailable. Try the other run references.
+                    end
+                end
+            end
+            if ~isempty(template)
+                if link.configured
+                    obj.activateProjectWorkflow(obj.Session.Project,template);
+                else
+                    obj.addTemplate(template); obj.selectDraft();
+                end
+                return;
+            end
+            for k = numel(link.runs):-1:1
+                run = link.runs(k);
+                if isfield(run.ctx,'pipelineSpec') && isfield(run.ctx.pipelineSpec,'nodes')
+                    obj.selectProjectRun(run.runId,obj.Session.Project);
+                    obj.setStatus(['Pipeline source unavailable · Saved run: ' run.runId]);
+                    return;
+                end
+            end
+            obj.setStatus(['Pipeline source unavailable: ' link.name]);
+        end
+        function yes = matchesLinkedTemplate(~,template,link)
+            yes = ~isempty(template.path) && strcmp(template.strid,link.name) && ...
+                any(cellfun(@(path)detecdivui.RecentPipelines.samePath(template.path,path),link.paths));
+        end
+        function label = linkedRunLabel(~,run)
+            label = char(string(run.runId));
+            if ~isempty(run.status), label = [label ' · ' char(string(run.status))]; end
+        end
         function copyLibraryPath(obj)
             if isempty(obj.LibraryCopy.UserData), return; end
             try
-                clipboard('copy',obj.LibraryCopy.UserData); obj.setStatus('Pipeline path copied');
+                clipboard('copy',obj.LibraryCopy.UserData); obj.setStatus('Path copied');
             catch err
                 obj.setStatus(err.message);
             end
@@ -1566,8 +1723,13 @@ classdef PipelineWidget < handle
             end
         end
         function followRun(obj)
-            if obj.Busy || obj.Syncing, return; end
-            obj.notifyRunsChanged();
+            if obj.Busy || obj.Syncing || obj.UpdatingLibrary, return; end
+            for node = reshape(findall(obj.LibraryTree,'Tag','pipeline-linked-run'),1,[])
+                run = node.UserData.run;
+                if ~isvalid(run), continue; end
+                label = obj.linkedRunLabel(run);
+                if ~strcmp(node.Text,label), node.Text = label; end
+            end
             if ~isempty(obj.Proposal) || isempty(obj.RunPicker) || ~isvalid(obj.RunPicker) || ...
                     strcmp(obj.RunPicker.Value,'draft') || isempty(obj.RunObjects), return; end
             index = find(strcmp({obj.RunObjects.runId},obj.RunPicker.Value),1);
@@ -1949,7 +2111,7 @@ classdef PipelineWidget < handle
             obj.UseRunPipeline.Enable = 'off';
             if isgraphics(obj.CompactRuns), obj.CompactRuns.Data = cell(0,4); obj.CompactRunsTab.Title = 'Runs'; end
             if isempty(obj.Session) || isempty(obj.Session.Project)
-                obj.RunsProject = []; obj.updateViewIdentity(); obj.notifyRunsChanged(); return;
+                obj.RunsProject = []; obj.updateViewIdentity(); return;
             end
             changed = ~isequal(obj.RunsProject,obj.Session.Project); obj.RunsProject = obj.Session.Project;
             if changed, selected = 'draft'; end
@@ -1971,7 +2133,7 @@ classdef PipelineWidget < handle
                     obj.RunPicker.Value = selected; obj.selectCompactRun();
                 end
             end
-            obj.updateViewIdentity(); obj.notifyRunsChanged();
+            obj.updateViewIdentity();
         end
         function selectRun(obj,event)
             if isempty(event.Indices), return; end
@@ -2058,10 +2220,6 @@ classdef PipelineWidget < handle
             if ~isempty(obj.Session) && ~isempty(obj.Session.Project)
                 obj.NewRun.Tooltip = ['New run for ' char(string(obj.Session.Project.io.file))];
             end
-        end
-        function notifyRunsChanged(obj)
-            project = []; if ~isempty(obj.Session), project = obj.Session.Project; end
-            detecdivui.Callback.call(obj.OnRunsChanged,project);
         end
         function inspectRun(obj)
             index = obj.Inspect.UserData;

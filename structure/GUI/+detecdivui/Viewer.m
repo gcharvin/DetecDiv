@@ -34,10 +34,7 @@ classdef Viewer < handle
         DetailsPanel
         ProjectPath
         ProjectInfo
-        ProjectRunsPanel
-        ProjectRunsLabel
-        ProjectRunsTable
-        ProjectRunObjects = []
+        ProjectPipelinesButton
         ProjectDetailsIsProject = true
         CopyPath
         Channels
@@ -255,22 +252,10 @@ classdef Viewer < handle
                 'ColumnWidth',{105,'auto'},'RowName',{},'Tag','project-information', ...
                 'ColumnEditable',[false false],'Visible','off');
             obj.ProjectInfo.Layout.Row = 3;
-            obj.ProjectRunsPanel = uigridlayout(info,[2 1]);
-            obj.ProjectRunsPanel.Layout.Row = 3;
-            obj.ProjectRunsPanel.Padding = [0 0 0 0];
-            obj.ProjectRunsPanel.RowHeight = {22,'1x'};
-            runHeader = uigridlayout(obj.ProjectRunsPanel,[1 2]);
-            runHeader.Padding = [0 0 0 0]; runHeader.ColumnWidth = {'1x',62};
-            obj.ProjectRunsLabel = uilabel(runHeader,'Text','Runs (0)','Tag','project-runs-label');
-            uibutton(runHeader,'Text','Refresh','Tag','refresh-project-runs', ...
-                'Tooltip','Find saved runs in the project folder', ...
-                'ButtonPushedFcn',{@detecdivui.Callback.event, ...
-                detecdivui.Callback(obj,'widgetEvent','refreshProjectRuns')});
-            obj.ProjectRunsTable = uitable(obj.ProjectRunsPanel,'Data',cell(0,2), ...
-                'ColumnName',{'Run','Status'},'ColumnWidth',{'auto',72},'RowName',{}, ...
-                'ColumnEditable',[false false],'Tag','project-runs', ...
-                'Tooltip','Select a run to view its saved pipeline', ...
-                'CellSelectionCallback',@(~,event)obj.widgetEvent('projectRunSelected',event));
+            obj.ProjectPipelinesButton = uibutton(info,'Text','Linked Pipelines','Tag','project-linked-pipelines', ...
+                'Enable','off','Tooltip','Browse this project’s pipelines and their runs', ...
+                'ButtonPushedFcn',@(~,~)obj.showProjectRuns());
+            obj.ProjectPipelinesButton.Layout.Row = 3;
             projectStatus = uilabel(nav,'Text','','Tag','projects-status');
             obj.ProjectProgress = detecdivui.Progress(nav,projectStatus,'projects-progress');
             canvas = uigridlayout(root,[3 1]);
@@ -463,6 +448,10 @@ classdef Viewer < handle
             obj.noteSessionContent();
             activity = obj.ProjectProgress.begin('Opening project...'); %#ok<NASGU>
             index = obj.findProject(project);
+            issues = {};
+            if index == 0 || ~isequal(obj.Sessions{index}.Project,project)
+                [~,issues] = detecdivui.ProjectRuns.discover(project);
+            end
             if index == 0
                 obj.Sessions{end+1} = detecdivui.Session(project);
                 obj.DisplayModels{end+1} = detecdivui.LayerModel();
@@ -492,6 +481,7 @@ classdef Viewer < handle
             obj.selectProjectNode();
             obj.refreshView(false);
             detecdivui.WorkspaceExposure.publish(project);
+            if ~isempty(issues), obj.widgetEvent('status',strjoin(issues,'; ')); end
         end
         function closeProject(obj,index)
             % Closing removes the UI reference only; scientific data is unchanged.
@@ -997,7 +987,7 @@ classdef Viewer < handle
             obj.Host.focusWidget('Pipeline'); obj.Pipeline.openDefinitionEditor();
         end
         function showProjectRuns(obj)
-            obj.Host.focusWidget('Projects'); obj.selectProjectNode(); obj.refreshProjectInfo();
+            obj.Host.focusWidget('Pipeline'); obj.Pipeline.showLibrary();
         end
         function ok = saveProject(obj)
             ok = false; if obj.ActiveProject == 0, return; end
@@ -1059,7 +1049,6 @@ classdef Viewer < handle
             obj.Pipeline.OnDefineROIs = detecdivui.Callback(obj,'widgetEvent','defineROIs');
             obj.Pipeline.OnProjectUpdated = detecdivui.Callback(obj,'addProject');
             obj.Pipeline.OnTemplateOpened = detecdivui.Callback(obj,'widgetEvent','templateOpened');
-            obj.Pipeline.OnRunsChanged = detecdivui.Callback(obj,'widgetEvent','runsChanged');
             obj.Pipeline.rebindCallbacks();
             obj.ProjectProgress.Route = detecdivui.Callback(obj,'widgetEvent','progressOwner','Projects');
             obj.Pipeline.Progress.Route = detecdivui.Callback(obj,'widgetEvent','progressOwner','Pipeline');
@@ -1087,9 +1076,6 @@ classdef Viewer < handle
                 case 'pipelineChanged', obj.syncPipelineMenu();
                 case 'defineROIs', result = obj.openROITool(varargin{:});
                 case 'templateOpened', obj.syncPipelineMenu(); obj.Host.focusWidget('Pipeline');
-                case 'runsChanged', obj.refreshProjectRunsContext();
-                case 'refreshProjectRuns', obj.Pipeline.refreshProjectRuns();
-                case 'projectRunSelected', obj.selectProjectRun(varargin{1});
                 case 'objectsTab', obj.objectsTabSelected();
                 case 'widgetVisibility', obj.widgetVisibility(varargin{:});
                 case 'histogramVisibility'
@@ -2207,7 +2193,6 @@ classdef Viewer < handle
             obj.ProjectName.Text = '—'; obj.ProjectPath.Value = {'—'};
             obj.ProjectPath.Tooltip = 'Project folder'; obj.CopyPath.UserData = '';
             obj.CopyPath.Enable = 'off'; obj.ProjectInfo.Data = cell(0,2);
-            obj.refreshProjectRunsContext();
             if obj.ActiveProject == 0, return; end
             project = obj.Session.Project;
             obj.ProjectName.Text = obj.projectName(project);
@@ -2222,33 +2207,15 @@ classdef Viewer < handle
         function setProjectDetailsMode(obj,isProject)
             obj.ProjectDetailsIsProject = isProject;
             obj.ProjectInfo.Visible = obj.onOff(~isProject);
-            obj.ProjectRunsPanel.Visible = obj.onOff(isProject);
-        end
-        function refreshProjectRunsContext(obj)
-            if isempty(obj.ProjectRunsTable) || ~isgraphics(obj.ProjectRunsTable), return; end
-            runs = detecdivui.ProjectRuns.cached(obj.Session.Project);
-            obj.ProjectRunObjects = runs;
-            rows = cell(numel(runs),2);
-            for k = 1:numel(runs)
-                rows(k,:) = {char(string(runs(k).runId)),char(string(runs(k).status))};
+            obj.ProjectPipelinesButton.Visible = obj.onOff(isProject);
+            obj.ProjectPipelinesButton.Enable = obj.onOff(isProject && obj.ActiveProject > 0);
+            info = obj.ProjectPipelinesButton.Parent;
+            nav = obj.DetailsPanel.Parent;
+            if isProject
+                info.RowHeight{3} = 26; nav.RowHeight{2} = 152;
+            else
+                info.RowHeight{3} = '1x'; nav.RowHeight{2} = 260;
             end
-            if ~isequal(obj.ProjectRunsTable.Data,rows), obj.ProjectRunsTable.Data = rows; end
-            obj.ProjectRunsTable.UserData = {runs.runId};
-            obj.ProjectRunsLabel.Text = sprintf('Runs (%d)',numel(runs));
-            obj.ProjectRunsTable.Enable = obj.onOff(~isempty(runs));
-            refresh = findall(obj.ProjectRunsPanel,'Tag','refresh-project-runs');
-            refresh.Enable = obj.onOff(obj.ActiveProject > 0);
-        end
-        function selectProjectRun(obj,event)
-            if ~obj.ProjectDetailsIsProject || isempty(event.Indices), return; end
-            row = event.Indices(1,1);
-            if row < 1 || row > numel(obj.ProjectRunObjects), return; end
-            run = obj.ProjectRunObjects(row);
-            if ~isvalid(run), obj.refreshProjectRunsContext(); return; end
-            obj.ProjectRunsTable.Tooltip = sprintf('%s\nPipeline: %s\n%s', ...
-                run.runId,detecdivui.ProjectRuns.pipelineName(run),run.updatedAt);
-            if ~obj.Pipeline.selectProjectRun(run.runId,obj.Session.Project), return; end
-            obj.Host.focusWidget('Pipeline');
         end
         function showWorkspaceObject(obj,index)
             entry = obj.WorkspaceObjects(index); item = entry.object;

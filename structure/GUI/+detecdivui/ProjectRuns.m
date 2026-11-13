@@ -36,6 +36,47 @@ classdef ProjectRuns
             if isempty(name), name = 'Unknown pipeline'; end
             name = char(string(name));
         end
+        function [path,id] = configuredPipeline(project)
+            path = ''; id = '';
+            if isempty(project) || ~isstruct(project.runProfiles) || ...
+                    ~isfield(project.runProfiles,'pipeline') || ~isstruct(project.runProfiles.pipeline)
+                return;
+            end
+            ref = project.runProfiles.pipeline;
+            if isfield(ref,'defaultTemplatePath'), path = char(string(ref.defaultTemplatePath)); end
+            if isfield(ref,'defaultTemplateId'), id = char(string(ref.defaultTemplateId)); end
+            if isempty(id) && ~isempty(path)
+                [folder,id] = fileparts(path);
+                if strcmpi(id,'pipeline'), [~,id] = fileparts(folder); end
+            end
+        end
+        function links = linkedPipelines(project,runs)
+            % IDs survive execution on a worker, where the template path can change.
+            links = struct('name',{},'paths',{},'runs',{},'configured',{});
+            for run = reshape(runs,1,[])
+                name = detecdivui.ProjectRuns.pipelineName(run);
+                index = find(strcmp({links.name},name),1);
+                if isempty(index)
+                    index = numel(links)+1;
+                    links(index) = struct('name',name,'paths',{{}},'runs',pipelineRun.empty,'configured',false);
+                end
+                links(index).runs(end+1) = run;
+                paths = {char(string(run.templatePath))};
+                if isstruct(run.pipelineRef) && isfield(run.pipelineRef,'path')
+                    paths = [{char(string(run.pipelineRef.path))} paths];
+                end
+                links(index).paths = unique([links(index).paths paths(~cellfun(@isempty,paths))],'stable');
+            end
+            [path,id] = detecdivui.ProjectRuns.configuredPipeline(project);
+            if isempty(path), return; end
+            index = find(strcmp({links.name},id),1);
+            if isempty(index)
+                links(end+1) = struct('name',id,'paths',{{path}},'runs',pipelineRun.empty,'configured',true);
+            else
+                links(index).configured = true;
+                links(index).paths = unique([{path} links(index).paths],'stable');
+            end
+        end
         function template = snapshot(run)
             assert(isfield(run.ctx,'pipelineSpec') && isstruct(run.ctx.pipelineSpec) && ...
                 isfield(run.ctx.pipelineSpec,'nodes'),'detecdivui:RunSnapshot', ...

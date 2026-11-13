@@ -40,7 +40,7 @@ projectNode = findall(tree,'Tag','project-node'); tree.SelectedNodes = projectNo
 tree.SelectionChangedFcn(tree,[]);
 viewer.showProjectRuns();
 assert(strcmp(info.Visible,'off'));
-assert(strcmp(findall(viewer.widgetFigure('Projects'),'Tag','project-runs').Parent.Visible,'on'));
+assert(strcmp(findall(viewer.widgetFigure('Projects'),'Tag','project-linked-pipelines').Visible,'on'));
 before = numel(viewer.Sessions);
 viewer.Host.findCommand('Refresh Workspace').invoke();
 assert(numel(viewer.Sessions) == before);
