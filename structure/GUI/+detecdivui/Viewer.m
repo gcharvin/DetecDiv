@@ -441,15 +441,16 @@ classdef Viewer < handle
             obj.Host.syncMenus();
             obj.ConstructionComplete = true;
         end
-        function addProject(obj,project)
+        function addProject(obj,project,discoverRuns)
             % Add or focus a project; existing projects stay in the tree.
+            if nargin < 3, discoverRuns = true; end
             assert(isa(project,'shallow') && isscalar(project), ...
                 'detecdivui:Project','A shallow project is required.');
             obj.noteSessionContent();
             activity = obj.ProjectProgress.begin('Opening project...'); %#ok<NASGU>
             index = obj.findProject(project);
             issues = {};
-            if index == 0 || ~isequal(obj.Sessions{index}.Project,project)
+            if discoverRuns && (index == 0 || ~isequal(obj.Sessions{index}.Project,project))
                 [~,issues] = detecdivui.ProjectRuns.discover(project);
             end
             if index == 0
@@ -1465,7 +1466,7 @@ classdef Viewer < handle
             for k = projects
                 count = count+1;
                 obj.ProjectProgress.update(sprintf('Opening project %d / %d',count,numel(projects)),(count-1)/numel(projects));
-                obj.addProject(entries(k).object);
+                obj.addProject(entries(k).object,false);
             end
             if ~isempty(active)
                 index = obj.findProject(active);
@@ -1523,7 +1524,7 @@ classdef Viewer < handle
             for k = 1:numel(state.projects)
                 project = state.projects{k};
                 if ~isa(project,'shallow') || ~isscalar(project) || ~isvalid(project), continue; end
-                obj.addProject(project);
+                obj.addProject(project,false);
                 if isfield(state,'projectSources') && numel(state.projectSources) >= k
                     obj.ProjectSources{obj.ActiveProject} = state.projectSources{k};
                 end
