@@ -17,6 +17,9 @@ classdef MaskWidget < handle
         Semantic = false
         Label
         SelectionFrame = 0
+        LockedTrack = uint64(0)
+        LockedFamily = uint32(0)
+        LockedLabel = 0
         Tool
         Radius
         Overwrite
@@ -68,7 +71,7 @@ classdef MaskWidget < handle
             obj.Palette.Layout.Row=1; obj.Palette.Layout.Column=[1 2];
             row.RowHeight={'1x'};
             obj.Tool = uidropdown(toolbar,'Items',{'Brush','Eraser','Select'},'Tag','mask-tool', ...
-                'Tooltip','Click a mask to select it or click the background to clear selection. In Brush, drag to paint or double-click to fill holes.', ...
+                'Tooltip','Double-click a mask in Brush to follow it across frames; Escape releases it. Drag to paint; double-click also fills holes.', ...
                 'ValueChangedFcn',@(~,~)obj.Viewer.stopImageNavigation());
             obj.Radius = uieditfield(toolbar,'numeric','Value',radius,'Limits',[1 256], ...
                 'RoundFractionalValues','on','Tag','mask-radius','Tooltip','Brush radius in image pixels ([ / ])');
@@ -99,7 +102,7 @@ classdef MaskWidget < handle
             if ctrl
                 if strcmp(key,'z'), obj.action('undo'); elseif strcmp(key,'y'), obj.action('redo'); end
             elseif strcmp(key,'delete'), obj.action('delete');
-            elseif strcmp(key,'escape'), obj.cancelStroke(); obj.Tool.Value = 'Select';
+            elseif strcmp(key,'escape'), obj.cancelStroke(); obj.clearLock(); obj.Tool.Value = 'Select'; obj.showSelection();
             elseif strcmp(key,obj.FillKey), obj.action('fill');
             elseif any(strcmp(key,{'[',']'}))
                 obj.Radius.Value = min(256,max(1,obj.Radius.Value + 2*strcmp(key,']') - 1));
@@ -121,7 +124,7 @@ classdef MaskWidget < handle
                 fig.WindowButtonMotionFcn = @(~,~)obj.mouseMove();
                 fig.WindowButtonUpFcn = @(~,~)obj.mouseUp();
             elseif ~active && obj.Active
-                obj.cancelStroke(); fig = obj.Viewer.Figure;
+                obj.cancelStroke(); obj.clearLock(); fig = obj.Viewer.Figure;
                 liveFigure = isvalid(fig);
                 if liveFigure
                     fig.WindowButtonDownFcn = obj.Callbacks{1}; fig.WindowButtonMotionFcn = obj.Callbacks{2};
@@ -373,6 +376,7 @@ classdef MaskWidget < handle
             changed=~isequal(obj.ContextROI,c.roi) || ~strcmp(obj.Provider.Value,provider);
             if changed
                 obj.ContextROI = c.roi; obj.Provider.Items = c.masks; obj.Provider.Value = provider;
+                obj.clearLock();
                 obj.Label.Value = 0; obj.SelectionFrame = 0;
             end
             target=obj.Viewer.annotationTarget(provider); obj.Semantic=target.semantic;
@@ -386,9 +390,16 @@ classdef MaskWidget < handle
                 if obj.Label.Value>numel(target.classes), obj.Label.Value=0; end
                 obj.Palette.Value=obj.Label.Value;
             end
-            d = obj.current(); marker = ''; if d.Dirty, marker = ' *'; end
+            d = obj.current();
+            if obj.LockedLabel > 0 && ~obj.Semantic, obj.followLocked(d,c.frame); end
+            marker = ''; if d.Dirty, marker = ' *'; end
             obj.Target.Text = sprintf('%s · Frame %d%s',c.roi.id,c.frame,marker);
             if d.SaveFailed, obj.status(['Save incomplete: ' d.LastError]);
+            elseif obj.LockedLabel > 0
+                if obj.LockedTrack > 0, message = sprintf('Following track %s · Esc to release',char(string(obj.LockedTrack)));
+                else, message = sprintf('Following mask %d · Esc to release',obj.LockedLabel); end
+                if d.Dirty, message = [message ' · Unsaved annotations']; end
+                obj.status(message);
             elseif d.Dirty, obj.status('Unsaved annotations'); else, obj.status('Ready'); end
             obj.showSelection();
         end
@@ -406,6 +417,7 @@ classdef MaskWidget < handle
             obj.SelectionFrame = 0; obj.showSelection();
         end
         function selectCurrentLabel(obj)
+            obj.clearLock();
             obj.SelectionFrame = obj.Viewer.annotationFrame();
             obj.showSelection();
         end
@@ -426,8 +438,8 @@ classdef MaskWidget < handle
             end
             [~,at] = max(cellfun(@(boundary)size(boundary,1),b));
             boundary = b{at};
-            obj.Outline(end+1) = text(ax,mean(boundary(:,2)),min(boundary(:,1)),sprintf('Mask %d',label), ...
-                'Color',color,'FontWeight','bold','VerticalAlignment','bottom','HorizontalAlignment','center', ...
+            obj.Outline(end+1) = text(ax,mean(boundary(:,2)),mean(boundary(:,1)),sprintf('%d',label), ...
+                'Color',color,'FontWeight','bold','VerticalAlignment','middle','HorizontalAlignment','center', ...
                 'Clipping','on','HitTest','off','PickableParts','none','Tag','mask-selection-id');
             hold(ax,'off');
         end
@@ -460,6 +472,7 @@ classdef MaskWidget < handle
                         d.edit(c.frame,'fill',point,clicked,obj.Radius.Value,obj.Overwrite.Value);
                         obj.Label.Value = clicked;
                         obj.SelectionFrame = c.frame;
+                        obj.lockSelection(d,c.frame,clicked);
                         obj.Viewer.contourChanged();
                     elseif strcmp(obj.Tool.Value,'Select')
                         obj.selectTrack(clicked,d,c.frame);
@@ -504,11 +517,16 @@ classdef MaskWidget < handle
                     ~strcmp(obj.Provider.Value,stroke.draft.Channel), return; end
             try
                 if isempty(stroke.points)
-                    obj.select(stroke.start(1),stroke.start(2));
+                    if obj.LockedLabel == 0, obj.select(stroke.start(1),stroke.start(2)); end
                     return;
                 end
                 obj.assertEditable(stroke.draft,false);
-                stroke.draft.edit(stroke.frame,'paint',stroke.points,stroke.label,stroke.radius,stroke.overwrite);
+                if obj.LockedTrack > 0 && ~stroke.erase
+                    obj.assertEditable(stroke.draft,true);
+                    stroke.draft.paintTrack(stroke.frame,stroke.points,stroke.label,stroke.radius,stroke.overwrite,obj.LockedFamily,obj.LockedTrack);
+                else
+                    stroke.draft.edit(stroke.frame,'paint',stroke.points,stroke.label,stroke.radius,stroke.overwrite);
+                end
                 obj.SelectionFrame = c.frame;
                 obj.Viewer.contourChanged();
             catch err, obj.status(err.message);
@@ -525,7 +543,7 @@ classdef MaskWidget < handle
             if first
                 if stroke.erase
                     stroke.label = 0;
-                elseif ~obj.Semantic
+                elseif ~obj.Semantic && obj.LockedLabel == 0
                     if stroke.clicked > 0, obj.Label.Value = stroke.clicked; else, obj.newLabel(); end
                     stroke.label = obj.Label.Value;
                 end
@@ -569,6 +587,44 @@ classdef MaskWidget < handle
             end
             obj.Viewer.rememberAnnotation(draft.Source,draft.Channel,frame,label,'Contours',family);
             obj.Viewer.openTracksTool();
+        end
+        function clearLock(obj)
+            obj.LockedTrack = uint64(0); obj.LockedFamily = uint32(0); obj.LockedLabel = 0;
+        end
+        function lockSelection(obj,draft,frame,label)
+            obj.clearLock();
+            if obj.Semantic, return; end
+            obj.LockedLabel = label;
+            model = draft.previewModel();
+            if ~isfield(model,'schema_version'), return; end
+            families = find(strcmp(model.families.mask_provider,draft.Channel));
+            if ~isscalar(families), return; end
+            family = model.families.family_id(families);
+            instance = cellModel.findInstance(model,family,frame,label);
+            if ~isempty(instance) && instance.track_id > 0
+                obj.LockedFamily = family; obj.LockedTrack = instance.track_id;
+            end
+        end
+        function followLocked(obj,draft,frame)
+            plane = draft.read(frame); label = 0;
+            if obj.LockedTrack > 0
+                model = draft.previewModel();
+                if isfield(model,'schema_version')
+                    rows = find(model.instances.family_id == obj.LockedFamily & ...
+                        model.instances.track_id == obj.LockedTrack & model.instances.frame == frame);
+                    if ~isempty(rows), label = double(model.instances.mask_label(rows(1))); end
+                end
+            elseif obj.SelectionFrame == frame
+                label = obj.Label.Value;
+            end
+            if label == 0
+                used = unique(plane(:)); label = obj.LockedLabel;
+                if any(used == label)
+                    label = find(~ismember(1:65535,double(used)),1);
+                    assert(~isempty(label),'detecdivui:MaskLabels','No free uint16 label remains.');
+                end
+            end
+            obj.Label.Value = label; obj.SelectionFrame = frame;
         end
         function cancelStroke(obj)
             if ~isempty(obj.Stroke) && ~isempty(obj.Stroke.image) && isgraphics(obj.Stroke.image)

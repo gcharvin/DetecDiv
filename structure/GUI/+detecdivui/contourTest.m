@@ -27,7 +27,7 @@ detecdivui.Callback.call(image.ButtonDownFcn,image,struct('IntersectionPoint',[7
 selection = viewer.selectedAnnotation();
 assert(strcmp(viewer.activeLayer(),'Mask') && selection.label==1);
 assert(viewer.Host.isWidgetVisible('Objects') && viewer.Objects.SelectedLabel == 1);
-assert(~isempty(findall(viewer.roiAxes(),'Tag','review-selection','Type','text','String','Mask 1')));
+assert(~isempty(findall(viewer.roiAxes(),'Tag','review-selection','Type','text','String','1')));
 assert(isempty(viewer.Masks) && isequal(r.image,source));
 % Click just outside the first labeled pixel, on the rendered contour edge.
 detecdivui.Callback.call(image.ButtonDownFcn,image,struct('IntersectionPoint',[4.49 7 0]));
@@ -95,6 +95,7 @@ plane = draft.read(1);
 assert(plane(11,11)==1 && plane(23,7)==0 && isequal(r.image,source));
 assert(numel(draft.UndoStack)==1);
 widget.action('undo'); assert(~draft.Dirty);
+widget.key('escape',false);
 tool.Value = 'Select';
 widget.mouseDown(ax,[7 7],'open',{});
 status = findall(viewer.Figure,'Tag','status');

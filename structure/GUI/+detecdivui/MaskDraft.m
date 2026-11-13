@@ -47,6 +47,19 @@ classdef MaskDraft < handle
             obj.push(item);
             obj.Masks(:,:,1,frame) = after; obj.updateDirty();
         end
+        function paintTrack(obj,frame,geometry,label,radius,overwrite,family,track)
+            % Commit pixels and their track assignment as a single undo step.
+            before = obj.read(frame);
+            after = score_editMaskPlane('paint',before,geometry,label,radius,overwrite);
+            if isequal(before,after), return; end
+            model = obj.previewModel();
+            assert(isfield(model,'schema_version'),'detecdivui:MissingModel','The selected track is no longer available.');
+            scratch = obj.modelScratch(model);
+            scratch.image(:,:,obj.Pix,frame) = after;
+            obj.syncModels(scratch,frame);
+            model = cellModel.reassignTrack(scratch.cellModel,family,frame,label,track,'frame');
+            obj.commitModel(model,frame,{before},{after});
+        end
         function undo(obj)
             if isempty(obj.UndoStack), return; end
             item = obj.UndoStack{end}; obj.UndoStack(end) = [];
