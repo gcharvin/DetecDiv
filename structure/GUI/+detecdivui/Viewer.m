@@ -87,6 +87,7 @@ classdef Viewer < handle
         ProjectRunsMenu
         RelinkMenu
         LoadImage
+        CodexButton
         RelinkImage
         ImageRequested = false
         MissingRaw = false
@@ -212,8 +213,8 @@ classdef Viewer < handle
             root.RowHeight = {32,'1x',24,0};
             root.Padding = [8 6 8 6];
             root.BackgroundColor = [0.95 0.96 0.97];
-            location = uigridlayout(root,[1 4]);
-            location.ColumnWidth = {100,'1x',100,130}; location.Padding = [0 0 0 0];
+            location = uigridlayout(root,[1 5]);
+            location.ColumnWidth = {100,'1x',100,130,130}; location.Padding = [0 0 0 0];
             obj.Back = uibutton(location,'Text','← FOV','Enable','off', ...
                 'Tag','parent-fov','Tooltip','Return to the parent FOV', ...
                 'ButtonPushedFcn',@(~,~)obj.returnToPosition());
@@ -225,6 +226,9 @@ classdef Viewer < handle
             obj.RelinkImage = uibutton(location,'Text','Relink Raw Data...','Visible','off', ...
                 'Tag','relink-raw-data','Tooltip','Locate raw data using the existing project relink helper', ...
                 'ButtonPushedFcn',@(~,~)obj.relinkRawData());
+            obj.CodexButton = uibutton(location,'Text','Connect to Codex','Tag','connect-codex', ...
+                'Tooltip','Share this MATLAB session and select this viewer for Codex', ...
+                'ButtonPushedFcn',@(~,~)obj.connectCodex());
             nav = uigridlayout(obj.Host.widgetFigure('Projects'),[3 1]);
             nav.Padding = [4 4 4 4];
             nav.RowHeight = {'1x',260,22};
@@ -1040,6 +1044,26 @@ classdef Viewer < handle
         function figure = widgetFigure(obj,name)
             figure = obj.Host.widgetFigure(name);
         end
+        function name = connectCodex(obj)
+            % A shared engine is scoped to this MATLAB session.
+            if ~matlab.engine.isEngineShared
+                matlab.engine.shareEngine;
+            end
+            name = matlab.engine.engineName;
+            if isappdata(0,'DetecDivCodexViewer')
+                previous = getappdata(0,'DetecDivCodexViewer');
+                if isa(previous,'detecdivui.Viewer') && isvalid(previous) && ...
+                        ~isequal(previous,obj) && isgraphics(previous.CodexButton)
+                    previous.CodexButton.Text = 'Connect to Codex';
+                    previous.CodexButton.Tooltip = 'Select this viewer for Codex';
+                end
+            end
+            setappdata(0,'DetecDivCodexViewer',obj);
+            obj.CodexButton.Text = 'Codex Connected';
+            obj.CodexButton.Tooltip = ['Shared MATLAB session: ' name];
+            obj.Status.Text = ['Codex connected · ' name];
+            obj.Status.Tooltip = ['Shared MATLAB session: ' name];
+        end
         function rebindCallbacks(obj)
             % Can repair an already-open viewer without changing project data.
             for k=1:numel(obj.DisplayModels)
@@ -1562,6 +1586,10 @@ classdef Viewer < handle
         end
         function delete(obj)
             if obj.Closing, return; end
+            if isappdata(0,'DetecDivCodexViewer') && ...
+                    isequal(getappdata(0,'DetecDivCodexViewer'),obj)
+                rmappdata(0,'DetecDivCodexViewer');
+            end
             if obj.ConstructionComplete && obj.SessionParticipates
                 obj.saveSession();
             end
@@ -1952,6 +1980,7 @@ classdef Viewer < handle
         function createMenus(obj)
             file = obj.Host.menu([],'File');
             obj.Host.menu(file,'Settings...','MenuSelectedFcn',@(~,~)obj.showSettings());
+            obj.Host.menu(file,'Connect to Codex','MenuSelectedFcn',@(~,~)obj.connectCodex());
             obj.Host.menu(file,'Open Project...','Accelerator','O', ...
                 'MenuSelectedFcn',@(~,~)obj.openProject());
             obj.RecentMenu = obj.Host.menu(file,'Recent Projects','Enable','off');
