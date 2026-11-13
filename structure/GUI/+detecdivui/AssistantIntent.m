@@ -9,20 +9,23 @@ classdef AssistantIntent
                 detecdivui.AssistantIntent.positiveInteger(budget.inputTokens) && ...
                 detecdivui.AssistantIntent.positiveInteger(budget.outputTokens);
         end
-        function action = resolve(prompt, provider, budget)
+        function action = resolve(prompt, provider, budget, state)
             if nargin < 3, budget = detecdivui.AssistantIntent.defaultBudget(); end
             assert(detecdivui.AssistantIntent.validBudget(budget), ...
                 'detecdivui:AssistantBudget','Provide positive integer input and output token budgets.');
             prompt = strtrim(string(prompt));
             assert(isscalar(prompt) && ~ismissing(prompt) && strlength(prompt)>0, ...
                 'detecdivui:AssistantPrompt','Enter a request.');
-            actions = {'show_bf_contours','prepare_segmentation','show_and_prepare','unsupported'};
+            definitions = detecdivui.AgentActions.assistant();
+            actions = [{definitions.id} {'unsupported'}];
             property = struct('type','string','enum',{actions});
             schema = struct('type','object','properties',struct('action',property), ...
                 'required',{{'action'}},'additionalProperties',false);
-            instructions = ['Choose one action for the active ROI. Show bright-field and existing contours, ' ...
-                'prepare and validate segmentation, or do both. Choose unsupported for other targets, ' ...
-                'different settings, or requests to launch or modify results. Return JSON only.'];
+            instructions = ['Choose one action for the active ROI. ' strjoin({definitions.description},' / ') ...
+                '. Choose unsupported for other targets, settings, launching or modifying results. Return JSON only.'];
+            if nargin >= 4 && (state.roi == 0 || ~isempty(state.activeClassifier))
+                instructions = [instructions ' No project ROI is selected.'];
+            end
             request = struct('instructions',instructions,'prompt',char(prompt),'schema',schema, ...
                 'inputTokenBudget',budget.inputTokens,'maxOutputTokens',budget.outputTokens);
             % One unit per UTF-8 byte bounds the serialized local payload conservatively.

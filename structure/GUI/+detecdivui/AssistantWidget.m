@@ -54,7 +54,8 @@ classdef AssistantWidget < handle
             prompt = obj.Input.Value;
             try
                 target = obj.Viewer.assistantTarget();
-                action = detecdivui.AssistantIntent.resolve(prompt,obj.Provider,obj.Budget);
+                state = obj.Viewer.agentState();
+                action = detecdivui.AssistantIntent.resolve(prompt,obj.Provider,obj.Budget,state);
                 result = obj.Viewer.runAssistantAction(action,target);
                 if ~isvalid(obj), return; end
                 obj.LastResult = result;

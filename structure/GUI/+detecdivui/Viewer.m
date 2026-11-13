@@ -858,6 +858,46 @@ classdef Viewer < handle
             target = struct('session',session,'project',session.Project,'position',position,'zone',zone, ...
                 'roi',session.Project.fov(position).roi(zone));
         end
+        function state = agentState(obj)
+            % Snapshot in-memory metadata without requesting image data or contacting Hub.
+            projects = struct('index',{},'name',{},'path',{},'fovs',{});
+            for k = 1:numel(obj.Sessions)
+                session = obj.Sessions{k};
+                if ~isempty(session.Classifier) || isempty(session.Project), continue; end
+                project = session.Project;
+                projects(end+1) = struct('index',k,'name',char(string(project.io.file)), ...
+                    'path',fullfile(char(string(project.io.path)),char(string(project.io.file))), ...
+                    'fovs',numel(project.fov)); %#ok<AGROW>
+            end
+            session = obj.Session;
+            [fovNames,fovIndices] = session.positionItems();
+            [roiNames,roiIndices] = session.zoneItems();
+            project = '';
+            if ~isempty(session.Project), project = char(string(session.Project.io.file)); end
+            classifier = '';
+            if ~isempty(session.Classifier), classifier = char(string(session.Classifier.strid)); end
+            layers = struct('name',{},'kind',{},'visible',{});
+            frame = [];
+            if obj.ImageRequested && ~isempty(obj.DisplayModel)
+                frame = obj.Frame.Value;
+                allLayers = obj.DisplayModel.Layers;
+                layers = struct('name',{allLayers.name},'kind',{allLayers.kind},'visible',{allLayers.visible});
+            end
+            runs = struct('id',{},'pipeline',{},'status',{});
+            if isempty(session.Classifier)
+                for run = reshape(detecdivui.ProjectRuns.cached(session.Project),1,[])
+                    runs(end+1) = struct('id',run.runId,'pipeline',detecdivui.ProjectRuns.pipelineName(run), ...
+                        'status',run.status); %#ok<AGROW>
+                end
+            end
+            classifiers = cellfun(@(model)char(string(model.strid)),obj.Classifiers.Classifiers,'UniformOutput',false);
+            state = struct('projects',projects,'activeProject',project,'projectIndex',obj.ActiveProject, ...
+                'fov',session.Position,'roi',session.Zone,'breadcrumb',session.breadcrumb(), ...
+                'fovNames',{fovNames},'fovIndices',fovIndices,'roiNames',{roiNames},'roiIndices',roiIndices, ...
+                'frame',frame,'activeLayer',obj.activeLayer(),'layers',{num2cell(layers)}, ...
+                'activeClassifier',classifier,'classifiers',{classifiers}, ...
+                'pipeline',obj.Pipeline.agentSelection(),'runs',{num2cell(runs)});
+        end
         function result = runAssistantAction(obj,action,target)
             if nargin<3, target = obj.assistantTarget(); end
             result = struct('prepared',false,'validated',false,'report',struct(),'message','');
@@ -865,7 +905,8 @@ classdef Viewer < handle
                 result.message = 'Try showing BF and contours or preparing segmentation for the active ROI.';
                 return;
             end
-            assert(any(strcmp(action,{'show_bf_contours','prepare_segmentation','show_and_prepare'})), ...
+            definitions = detecdivui.AgentActions.assistant();
+            assert(any(strcmp(action,{definitions.id})), ...
                 'detecdivui:AssistantDecision','Unknown assistant action.');
             assert(~isempty(target),'detecdivui:AssistantTarget','Select a project ROI in Projects first.');
             obj.requireAssistantTarget(target);

@@ -1,5 +1,9 @@
 # DetecDiv Project Brief
 
+For agents interacting with an open Detective viewer, start with the
+[Detective agent guide](docs/DETECTIVE_CODEX_BRIDGE.md) and query the bridge
+with `status` and `catalog` before choosing an action.
+
 ## 1. Project Structure
 
 DetecDiv is a MATLAB codebase centered on microscopy time-lapse analysis, with a legacy object hierarchy kept for backward compatibility and a newer pipeline-oriented orchestration layer being introduced.

@@ -336,6 +336,15 @@ classdef PipelineWidget < handle
             catch err, obj.setStatus(err.message);
             end
         end
+        function selection = agentSelection(obj)
+            selection = struct('template','','runId','');
+            if ~isempty(obj.Template), selection.template = char(string(obj.Template.strid)); end
+            run = obj.selectedRun();
+            if ~isempty(run)
+                selection.template = detecdivui.ProjectRuns.pipelineName(run);
+                selection.runId = run.runId;
+            end
+        end
         function [base,state,target] = planningContext(obj)
             assert(~isempty(obj.Session),'detecdivui:PlannerTarget','Select a project.');
             base = detecdivui.IntentPlanner.snapshot(obj.Template,obj.Draft.effectiveNodes());

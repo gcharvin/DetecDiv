@@ -16,6 +16,7 @@ base workspace variable.
 ```powershell
 python tools/detecdiv_bridge.py list
 python tools/detecdiv_bridge.py status
+python tools/detecdiv_bridge.py catalog
 python tools/detecdiv_bridge.py select 1 1 2
 ```
 
@@ -30,6 +31,30 @@ disconnects after each call and leaves the MATLAB process running.
 Sharing enables local MATLAB Engine clients to access the MATLAB session and
 its workspace. It does not sign in to Codex or create a cloud connection.
 
-This first bridge exposes status and navigation. It does not automatically
-configure a Codex MCP server. A local Codex agent with shell access can call
-the CLI directly.
+## Orientation for agents
+
+- A project is a `shallow` object. It contains FOVs (`fov`), which refer to raw
+  images and contain ROIs (`roi`). A ROI is a crop that can contain several
+  cells. Its channels include intensity images and label layers.
+- A mask is a labeled region in an image. A track connects observations
+  across frames. Quantitative and lineage results can also live in ROI
+  `dataseries` objects.
+- A `pipeline` is an independent template. A `pipelineRun` records an
+  execution against a project and its selected data. Use the run ID to
+  distinguish executions of the same template.
+- Start with `status` to resolve the active project and target. The response
+  includes the displayed frame, available viewer layers, open classifiers,
+  selected template or run, and cached project runs. Layer and frame
+  information reflects the loaded view. The snapshot uses in-memory metadata.
+- Use `catalog` for Assistant action IDs and workflow intents. Assistant
+  actions can be called with `assist ACTION_ID` and act on the active project
+  ROI. Segmentation preparation produces a draft and a dry-run report. The
+  workflow intents list the roles and candidate packages used by the Pipeline
+  planner. Choose those intents from **Process** in Detective.
+
+The embedded Assistant and the external bridge use `Viewer.agentState`,
+`detecdivui.AgentActions` and `Viewer.runAssistantAction`. The embedded
+provider receives only the context needed to choose among Assistant actions.
+The workflow planner uses `IntentProfile` and `IntentPlanner`. Module inputs
+and outputs are described by `pipelineNodeContract`. The execution entry point
+is `runPipeline`. See [AGENTS.md](../AGENTS.md) for the repository architecture.

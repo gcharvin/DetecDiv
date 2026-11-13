@@ -13,6 +13,9 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list")
     commands.add_parser("status")
+    commands.add_parser("catalog")
+    assist = commands.add_parser("assist")
+    assist.add_argument("action")
     select = commands.add_parser("select")
     select.add_argument("project", type=int)
     select.add_argument("fov", type=int)
@@ -40,6 +43,8 @@ def main():
         values = []
         if args.command == "select":
             values = [float(args.project), float(args.fov), float(args.roi)]
+        elif args.command == "assist":
+            values = [args.action]
         output = io.StringIO()
         result = engine.detecdiv_agent_bridge_json(
             args.viewer, args.command, *values, stdout=output, stderr=output
