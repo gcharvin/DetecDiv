@@ -4,9 +4,11 @@ The bridge lets a local client inspect a Detective viewer and navigate its
 project tree through the MATLAB Engine for Python. It connects to a named
 shared session on the same machine.
 
-Click **Connect to Codex** in the image toolbar or choose **File > Connect
+Click **Connect to Codex** in the main toolbar or choose **File > Connect
 to Codex**. Detective shares the MATLAB session and registers that viewer.
-The session name appears in the status bar and in the button tooltip.
+The toolbar shows the local MATLAB session name. **Connect to Detective Hub**
+opens the existing Hub connection dialog. After connection it shows the
+Hub account's display name when available.
 
 Install the MATLAB Engine for Python corresponding to the installed MATLAB
 release in a compatible Python environment. Configure the Detective-UI

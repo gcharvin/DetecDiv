@@ -26,13 +26,27 @@
       #detecdiv-menubar .dd-label{flex:1}
       #detecdiv-menubar .dd-shortcut{margin-left:22px;color:#666;font-size:12px}
       #detecdiv-menubar .dd-separator{border-top:1px solid #ccc;margin:3px 0}
+      #detecdiv-toolbar{position:absolute;top:28px;left:0;right:0;height:36px;z-index:9999;
+        display:flex;align-items:center;gap:8px;padding:0 8px;box-sizing:border-box;
+        background:#f4f4f4;border-bottom:1px solid #bcbcbc;font:13px "Segoe UI",sans-serif}
+      #detecdiv-toolbar button{display:flex;align-items:center;gap:6px;min-width:0;
+        border:1px solid #bcbcbc;border-radius:3px;background:#fafafa;color:#222;
+        font:inherit;padding:3px 8px;white-space:nowrap}
+      #detecdiv-toolbar button:hover{background:#e4eef6}
+      #detecdiv-toolbar .dd-connection-dot{width:7px;height:7px;flex:none;border-radius:50%;background:#757575}
+      #detecdiv-toolbar .dd-connected .dd-connection-dot{background:#21834a}
+      #detecdiv-toolbar .dd-connection-label{overflow:hidden;text-overflow:ellipsis}
     `;
     document.head.appendChild(style);
     const bar = document.createElement('nav');
     bar.id = 'detecdiv-menubar'; bar.setAttribute('role','menubar');
     bar.setAttribute('aria-label','Application menu');
     document.body.appendChild(bar);
-    workspace.style.top = '28px'; workspace.style.height = 'calc(100% - 28px)';
+    const toolbar = document.createElement('div');
+    toolbar.id = 'detecdiv-toolbar'; toolbar.setAttribute('role','toolbar');
+    toolbar.setAttribute('aria-label','Detective tools');
+    document.body.appendChild(toolbar);
+    workspace.style.top = '64px'; workspace.style.height = 'calc(100% - 64px)';
     let menus = [], queue = [];
     const close = () => {
         bar.querySelectorAll('.dd-open').forEach(root => {
@@ -89,6 +103,22 @@
             root.append(button,makeMenu(item.children)); bar.appendChild(root);
         }
     };
+    const setToolbar = items => {
+        toolbar.replaceChildren();
+        for (const item of items) {
+            const button = document.createElement('button');
+            button.title = item.detail;
+            button.classList.toggle('dd-connected',item.connected);
+            const dot = document.createElement('span');
+            dot.className = 'dd-connection-dot';
+            dot.setAttribute('aria-hidden','true');
+            const label = document.createElement('span');
+            label.className = 'dd-connection-label'; label.textContent = item.label;
+            button.append(dot,label);
+            button.addEventListener('click',() => { queue.push(item.id); });
+            toolbar.appendChild(button);
+        }
+    };
     document.addEventListener('pointerdown',event => { if (!bar.contains(event.target)) close(); },true);
     document.addEventListener('keydown',event => {
         if (event.key === 'Escape') { close(); return; }
@@ -127,6 +157,6 @@
             }
         }
     },true);
-    window.detecdivMenu = {setMenus,drain:() => { const events = queue; queue = []; return events; }};
+    window.detecdivMenu = {setMenus,setToolbar,drain:() => { const events = queue; queue = []; return events; }};
     window.dispatchEvent(new Event('resize'));
 })();

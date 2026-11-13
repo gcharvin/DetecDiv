@@ -87,7 +87,8 @@ classdef Viewer < handle
         ProjectRunsMenu
         RelinkMenu
         LoadImage
-        CodexButton
+        CodexCommand
+        HubConnectionCommand
         RelinkImage
         ImageRequested = false
         MissingRaw = false
@@ -213,8 +214,8 @@ classdef Viewer < handle
             root.RowHeight = {32,'1x',24,0};
             root.Padding = [8 6 8 6];
             root.BackgroundColor = [0.95 0.96 0.97];
-            location = uigridlayout(root,[1 5]);
-            location.ColumnWidth = {100,'1x',100,130,130}; location.Padding = [0 0 0 0];
+            location = uigridlayout(root,[1 4]);
+            location.ColumnWidth = {100,'1x',100,130}; location.Padding = [0 0 0 0];
             obj.Back = uibutton(location,'Text','← FOV','Enable','off', ...
                 'Tag','parent-fov','Tooltip','Return to the parent FOV', ...
                 'ButtonPushedFcn',@(~,~)obj.returnToPosition());
@@ -226,9 +227,6 @@ classdef Viewer < handle
             obj.RelinkImage = uibutton(location,'Text','Relink Raw Data...','Visible','off', ...
                 'Tag','relink-raw-data','Tooltip','Locate raw data using the existing project relink helper', ...
                 'ButtonPushedFcn',@(~,~)obj.relinkRawData());
-            obj.CodexButton = uibutton(location,'Text','Connect to Codex','Tag','connect-codex', ...
-                'Tooltip','Share this MATLAB session and select this viewer for Codex', ...
-                'ButtonPushedFcn',@(~,~)obj.connectCodex());
             nav = uigridlayout(obj.Host.widgetFigure('Projects'),[3 1]);
             nav.Padding = [4 4 4 4];
             nav.RowHeight = {'1x',260,22};
@@ -799,6 +797,7 @@ classdef Viewer < handle
         end
         function hubChanged(obj)
             obj.Status.Text=obj.Hub.Message; obj.Status.Tooltip=obj.Hub.Message;
+            obj.syncConnectionToolbar();
             if ~isempty(obj.MovieExport)&&isvalid(obj.MovieExport), obj.MovieExport.refreshHub(); end
         end
         function sources=movieSources(obj,scope)
@@ -1091,17 +1090,13 @@ classdef Viewer < handle
                 matlab.engine.shareEngine;
             end
             name = matlab.engine.engineName;
-            if isappdata(0,'DetecDivCodexViewer')
-                previous = getappdata(0,'DetecDivCodexViewer');
-                if isa(previous,'detecdivui.Viewer') && isvalid(previous) && ...
-                        ~isequal(previous,obj) && isgraphics(previous.CodexButton)
-                    previous.CodexButton.Text = 'Connect to Codex';
-                    previous.CodexButton.Tooltip = 'Select this viewer for Codex';
-                end
-            end
+            previous = [];
+            if isappdata(0,'DetecDivCodexViewer'), previous = getappdata(0,'DetecDivCodexViewer'); end
             setappdata(0,'DetecDivCodexViewer',obj);
-            obj.CodexButton.Text = 'Codex Connected';
-            obj.CodexButton.Tooltip = ['Shared MATLAB session: ' name];
+            if isa(previous,'detecdivui.Viewer') && isvalid(previous) && ~isequal(previous,obj)
+                previous.syncConnectionToolbar();
+            end
+            obj.syncConnectionToolbar();
             obj.Status.Text = ['Codex connected · ' name];
             obj.Status.Tooltip = ['Shared MATLAB session: ' name];
         end
@@ -1661,6 +1656,27 @@ classdef Viewer < handle
         end
     end
     methods (Access = private)
+        function syncConnectionToolbar(obj)
+            codex = struct('id',obj.CodexCommand.Id,'label','Connect to Codex', ...
+                'detail','Share this MATLAB session with local Codex','connected',false);
+            if isappdata(0,'DetecDivCodexViewer') && isequal(getappdata(0,'DetecDivCodexViewer'),obj)
+                codex.connected = true;
+                codex.label = ['Codex · ' matlab.engine.engineName];
+                codex.detail = 'Local MATLAB session shared for this viewer';
+            end
+            hub = struct('id',obj.HubConnectionCommand.Id,'label','Connect to Detective Hub', ...
+                'detail',obj.Hub.Message,'connected',obj.Hub.Connected);
+            if hub.connected
+                hub.label = 'Detective Hub connected';
+                for field = {'display_name','user_key'}
+                    if isfield(obj.Hub.User,field{1}) && ~isempty(obj.Hub.User.(field{1}))
+                        hub.label = ['Detective Hub · ' char(string(obj.Hub.User.(field{1})))];
+                        break;
+                    end
+                end
+            end
+            obj.Host.setToolbar([codex hub]);
+        end
         function ensureAssistant(obj)
             if isempty(obj.Assistant) || ~isvalid(obj.Assistant)
                 obj.Assistant = detecdivui.AssistantWidget(obj.Host.widgetFigure('Assistant'), ...
@@ -2021,7 +2037,7 @@ classdef Viewer < handle
         function createMenus(obj)
             file = obj.Host.menu([],'File');
             obj.Host.menu(file,'Settings...','MenuSelectedFcn',@(~,~)obj.showSettings());
-            obj.Host.menu(file,'Connect to Codex','MenuSelectedFcn',@(~,~)obj.connectCodex());
+            obj.CodexCommand = obj.Host.menu(file,'Connect to Codex','MenuSelectedFcn',@(~,~)obj.connectCodex());
             obj.Host.menu(file,'Open Project...','Accelerator','O', ...
                 'MenuSelectedFcn',@(~,~)obj.openProject());
             obj.RecentMenu = obj.Host.menu(file,'Recent Projects','Enable','off');
@@ -2094,7 +2110,8 @@ classdef Viewer < handle
                 'MenuSelectedFcn',@(~,~)obj.showProjectRuns());
             obj.Host.menu(pipelines,'Refresh Project Runs','MenuSelectedFcn',@(~,~)obj.Pipeline.refreshProjectRuns());
             hub=obj.Host.menu([],'Hub');
-            obj.Host.menu(hub,'Connection...','MenuSelectedFcn',@(~,~)obj.connectHub());
+            obj.HubConnectionCommand = obj.Host.menu(hub,'Connection...','MenuSelectedFcn',@(~,~)obj.connectHub());
+            obj.syncConnectionToolbar();
             obj.Host.menu(hub,'Refresh Connection','MenuSelectedFcn',@(~,~)obj.Hub.refresh());
             obj.Host.menu(hub,'Sign Out','MenuSelectedFcn',@(~,~)obj.Hub.logout());
             view = obj.Host.menu([],'View');

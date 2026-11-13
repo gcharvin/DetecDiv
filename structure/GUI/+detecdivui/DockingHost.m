@@ -22,6 +22,8 @@ classdef DockingHost < handle
         AutoSave = true
         Closing = false
         LastMenuJSON = ''
+        Toolbar = struct('id',{},'label',{},'detail',{},'connected',{})
+        LastToolbarJSON = ''
         DockCommands = {}
         MenusInstalled = false
         WebBusy = false
@@ -437,9 +439,19 @@ classdef DockingHost < handle
                 else, binding.command.Checked = 'off'; end
             end
             json = jsonencode(cellfun(@(item)item.serialize(),obj.Menus,'UniformOutput',false));
-            if strcmp(json,obj.LastMenuJSON), return; end
-            obj.executeJS(['window.detecdivMenu.setMenus(' json ');']);
-            obj.LastMenuJSON = json;
+            if ~strcmp(json,obj.LastMenuJSON)
+                obj.executeJS(['window.detecdivMenu.setMenus(' json ');']);
+                obj.LastMenuJSON = json;
+            end
+            json = jsonencode(num2cell(obj.Toolbar));
+            if ~strcmp(json,obj.LastToolbarJSON)
+                obj.executeJS(['window.detecdivMenu.setToolbar(' json ');']);
+                obj.LastToolbarJSON = json;
+            end
+        end
+        function setToolbar(obj,items)
+            obj.Toolbar = items;
+            obj.syncMenus();
         end
         function result = menuScript(obj,script)
             % Access only this host's menu adapter (also used by integration tests).
