@@ -22,7 +22,11 @@ classdef MenuCommand < handle
         end
         function invoke(obj)
             if strcmp(obj.Enable,'on') && ~isempty(obj.MenuSelectedFcn)
-                obj.MenuSelectedFcn(obj,[]);
+                if isa(obj.MenuSelectedFcn,'detecdivui.Callback')
+                    detecdivui.Callback.call(obj.MenuSelectedFcn);
+                else
+                    obj.MenuSelectedFcn(obj,[]);
+                end
             end
         end
         function data = serialize(obj)

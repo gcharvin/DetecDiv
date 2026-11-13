@@ -1102,6 +1102,12 @@ classdef Viewer < handle
         end
         function rebindCallbacks(obj)
             % Can repair an already-open viewer without changing project data.
+            obj.CodexCommand.MenuSelectedFcn = detecdivui.Callback(obj,'connectCodex');
+            obj.HubConnectionCommand.MenuSelectedFcn = detecdivui.Callback(obj,'connectHub');
+            refreshHub = obj.Host.findCommand('Refresh Connection');
+            refreshHub.MenuSelectedFcn = detecdivui.Callback(obj.Hub,'refresh');
+            signOut = obj.Host.findCommand('Sign Out');
+            signOut.MenuSelectedFcn = detecdivui.Callback(obj.Hub,'logout');
             for k=1:numel(obj.DisplayModels)
                 obj.DisplayModels{k}.AnnotationOverride=detecdivui.Callback(obj,'annotationState');
             end
@@ -2037,7 +2043,8 @@ classdef Viewer < handle
         function createMenus(obj)
             file = obj.Host.menu([],'File');
             obj.Host.menu(file,'Settings...','MenuSelectedFcn',@(~,~)obj.showSettings());
-            obj.CodexCommand = obj.Host.menu(file,'Connect to Codex','MenuSelectedFcn',@(~,~)obj.connectCodex());
+            obj.CodexCommand = obj.Host.menu(file,'Connect to Codex', ...
+                'MenuSelectedFcn',detecdivui.Callback(obj,'connectCodex'));
             obj.Host.menu(file,'Open Project...','Accelerator','O', ...
                 'MenuSelectedFcn',@(~,~)obj.openProject());
             obj.RecentMenu = obj.Host.menu(file,'Recent Projects','Enable','off');
@@ -2110,10 +2117,11 @@ classdef Viewer < handle
                 'MenuSelectedFcn',@(~,~)obj.showProjectRuns());
             obj.Host.menu(pipelines,'Refresh Project Runs','MenuSelectedFcn',@(~,~)obj.Pipeline.refreshProjectRuns());
             hub=obj.Host.menu([],'Hub');
-            obj.HubConnectionCommand = obj.Host.menu(hub,'Connection...','MenuSelectedFcn',@(~,~)obj.connectHub());
+            obj.HubConnectionCommand = obj.Host.menu(hub,'Connection...', ...
+                'MenuSelectedFcn',detecdivui.Callback(obj,'connectHub'));
             obj.syncConnectionToolbar();
-            obj.Host.menu(hub,'Refresh Connection','MenuSelectedFcn',@(~,~)obj.Hub.refresh());
-            obj.Host.menu(hub,'Sign Out','MenuSelectedFcn',@(~,~)obj.Hub.logout());
+            obj.Host.menu(hub,'Refresh Connection','MenuSelectedFcn',detecdivui.Callback(obj.Hub,'refresh'));
+            obj.Host.menu(hub,'Sign Out','MenuSelectedFcn',detecdivui.Callback(obj.Hub,'logout'));
             view = obj.Host.menu([],'View');
             obj.BrowserMenu = obj.Host.widgetMenu(view,'Projects');
             obj.Host.widgetMenu(view,'Image');
