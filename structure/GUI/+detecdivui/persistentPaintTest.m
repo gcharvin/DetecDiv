@@ -17,8 +17,7 @@ p=shallow(); p.io.file='Persistent paint'; p.fov.id='Position'; p.fov.roi=r;
 v=detecdiv_ui(p,'Visible','off','DiscoverWorkspace',false,'LayoutFile','', ...
     'AutoSaveLayout',false,'RecentProjectsFile','','RecentPipelinesFile','','RecentClassifiersFile','');
 cleanup=onCleanup(@()closeViewer(v));
-tree=findall(v.widgetFigure('Projects'),'Tag','projects-tree'); node=findall(tree,'Tag','roi-node');
-tree.SelectedNodes=node; tree.SelectionChangedFcn(tree,[]);
+v.selectAgentLocation([1 1 1]);
 v.selectDisplayLayer('Cells'); v.openContourTool(); w=v.Masks; d=w.current();
 field=findall(v.widgetFigure('Annotations'),'Tag','mask-label');
 ax=v.roiAxes(); w.mouseDown(ax,[5 5],'open',{});

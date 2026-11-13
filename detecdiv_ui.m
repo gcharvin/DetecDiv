@@ -26,7 +26,7 @@ viewer = detecdivui.Viewer(project,p.Results.Visible,p.Results.LayoutFile,p.Resu
     p.Results.RecentProjectsFile,p.Results.RecentPipelinesFile,p.Results.RecentClassifiersFile, ...
     p.Results.AssistantProvider,p.Results.AssistantBudget);
 try
-    if discover, viewer.restoreSession(); end
+    if discover, viewer.restoreSession(~p.Results.DiscoverWorkspace); end
     if p.Results.DiscoverWorkspace, viewer.refreshWorkspace(); end
 catch err
     viewer.Host.abortStartup();

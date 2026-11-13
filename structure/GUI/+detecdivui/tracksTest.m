@@ -11,7 +11,7 @@ viewer = detecdiv_ui(project,'Visible','off','DiscoverWorkspace',false, ...
 cleanup = onCleanup(@()closeTestViewer(viewer));
 stop(timerfindall('Tag','DetecDivDockMenu'));
 assert(isempty(viewer.Tracks) && isempty(viewer.Masks));
-tree = findall(viewer.widgetFigure('Projects'),'Tag','projects-tree'); choose(tree,1);
+viewer.selectAgentLocation([1 1 1]);
 oldDown = viewer.Figure.WindowButtonDownFcn;
 viewer.Host.findCommand('Edit Tracks...').invoke();
 widget = viewer.Tracks; assert(widget.Active && ~viewer.Masks.Active);
@@ -48,11 +48,11 @@ widget.action('undo'); assert(d.WorkingModel.relations.parent_track_id==10);
 target.Value = '30'; widget.action('swap'); assert(d.WorkingModel.relations.child_track_id==30);
 widget.action('undo'); assert(d.WorkingModel.relations.child_track_id==20);
 % Leaving the ROI cancels an armed pick, without modifying another ROI.
-widget.beginPick('parent'); choose(tree,2); widget.pick(5,5);
+widget.beginPick('parent'); viewer.selectAgentLocation([1 1 2]); widget.pick(5,5);
 assert(~isgraphics(lineage)); oldFrame = viewer.annotationFrame(); staleTreeClick([],[]);
 assert(viewer.annotationFrame()==oldFrame);
 assert(~widget.current().Dirty && isequal(other.cellModel,otherBaseline));
-choose(tree,1); assert(widget.current()==d && d.Dirty);
+viewer.selectAgentLocation([1 1 1]); assert(widget.current()==d && d.Dirty);
 setFrame(slider,4); widget.pick(5,21);
 % Contours and Tracks own a single provider draft and history.
 viewer.openContourTool(); assert(~widget.Active && viewer.Masks.Active && viewer.Masks.current()==d);
@@ -112,10 +112,6 @@ r.display.intensity = [1 1 1;0 0 0;0 0 0]; r.display.rgb = ones(3,3); r.display.
 [m,report] = cellModel.fromLegacy(r,'Channels',{'Mask'}); assert(report.validation.ok);
 m.instances.track_id = uint64(10)*uint64(m.instances.mask_label);
 r.save([],false); r.load('Silent'); r.saveCellModel(m);
-end
-function choose(tree,index)
-nodes = findall(tree,'Tag','roi-node'); node = nodes(arrayfun(@(n)n.UserData.roi==index,nodes));
-tree.SelectedNodes = node; tree.SelectionChangedFcn(tree,[]);
 end
 function setFrame(slider,frame)
 slider.Value = frame; slider.ValueChangedFcn(slider,[]);

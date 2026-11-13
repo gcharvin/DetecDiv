@@ -153,8 +153,8 @@ end
 
 function assertNoProjectPipelines(viewer)
 assert(~any(strcmp({viewer.WorkspaceObjects.kind},'pipeline')));
-tree = findall(viewer.widgetFigure('Projects'),'Tag','projects-tree');
-assert(isempty(findall(tree,'Type','uitreenode','Text','Pipelines')));
+browser = findall(viewer.widgetFigure('Projects'),'Tag','projects-browser');
+assert(all(cellfun(@(entry)~isa(viewer.Sessions{entry.index}.Project,'pipeline'),browser.Data.projects)));
 end
 
 function yes = samePath(a,b)

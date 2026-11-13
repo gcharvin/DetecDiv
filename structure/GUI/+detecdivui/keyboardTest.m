@@ -14,8 +14,7 @@ viewer = detecdiv_ui(project,'Visible','off','DiscoverWorkspace',false, ...
     'LayoutFile','','AutoSaveLayout',false,'RecentProjectsFile','','RecentPipelinesFile','');
 cleanup = onCleanup(@()delete(viewer));
 stop(timerfindall('Tag','DetecDivDockMenu'));
-tree = findall(viewer.widgetFigure('Projects'),'Tag','projects-tree');
-node = findall(tree,'Tag','roi-node'); tree.SelectedNodes = node; tree.SelectionChangedFcn(tree,[]);
+viewer.selectAgentLocation([1 1 1]);
 viewer.Host.show(); viewer.Host.focusWidget('Image'); settle();
 frame = findall(viewer.Figure,'Tag','frame-number');
 [~,keys] = detecdiv_prefs_get_shortcuts(); jump = keys{3};
@@ -78,7 +77,7 @@ assert(~key(window,'ArrowLeft','canvas div',false)); settle(); assert(frame.Valu
 viewer.closeROITool();
 % ROI definition switches the central image to raw FOV coordinates. Return
 % explicitly to the cached ROI sequence before testing frame navigation.
-tree.SelectedNodes = node; tree.SelectionChangedFcn(tree,[]);
+viewer.selectAgentLocation([1 1 1]);
 viewer.Host.focusWidget('Image'); settle(); assert(frame.Value == 17);
 gesture = viewer.beginROIGesture(); %#ok<NASGU>
 settle();

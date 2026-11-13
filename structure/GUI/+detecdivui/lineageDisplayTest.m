@@ -9,7 +9,7 @@ p=shallow(); p.io.file='Parent links'; p.fov.id='Position'; p.fov.roi=[r other];
 v=detecdiv_ui(p,'Visible','off','DiscoverWorkspace',false,'LayoutFile','','AutoSaveLayout',false, ...
     'RecentProjectsFile','','RecentPipelinesFile','','RecentClassifiersFile','');
 cleanup=onCleanup(@()closeViewer(v));
-tree=findall(v.widgetFigure('Projects'),'Tag','projects-tree'); selectROI(1);
+selectROI(1);
 v.selectDisplayLayer('HOCT'); v.openAnnotations();
 checkbox=findall(v.widgetFigure('Annotations'),'Tag','annotations-parent-links');
 assert(strcmp(checkbox.Enable,'on')&&checkbox.Value);
@@ -83,8 +83,7 @@ assert(isequal(r.image,pixels)&&isequal(r.display,metadata)&&isequal(r.cellModel
 assert(strcmp(detecdivui.MovieExportSnapshot.hashFile(modelFile),hash));
 disp('Lineage Display passed: temporal/historical links, provider isolation, read-only view, toggles/presets, shared drafts/undo, separate panels and frozen export replay.');
     function selectROI(index)
-        nodes=findall(tree,'Tag','roi-node'); node=nodes(arrayfun(@(n)n.UserData.roi==index,nodes));
-        tree.SelectedNodes=node; tree.SelectionChangedFcn(tree,[]);
+        v.selectAgentLocation([1 1 index]);
     end
     function setFrame(frame)
         control=findall(v.Figure,'Tag','frame-number'); control.Value=frame; control.ValueChangedFcn(control,[]);

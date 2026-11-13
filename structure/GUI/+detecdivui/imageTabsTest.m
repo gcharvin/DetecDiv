@@ -26,7 +26,7 @@ tabs = findall(v.Figure,'Tag','image-tabs');
 fovTab = tabs.SelectedTab;
 assert(strcmp(fovTab.Title,'Image: FOV Position A'));
 ax = findall(v.Figure,'Tag','image-view');
-tree = findall(v.widgetFigure('Projects'),'Tag','projects-tree');
+browser = findall(v.widgetFigure('Projects'),'Tag','projects-browser');
 % A queued refresh can arrive after the active tab changes but before the
 % new image replaces the outgoing ROI pixels. Do not snapshot those limits.
 selectROI(1);
@@ -58,11 +58,12 @@ selectTab(roi1);
 assert(v.Session.Zone == 1 && findall(v.Figure,'Tag','frame-number').Value == 2);
 assert(~overlay.Value && isequal(ax.XLim,[2 12]) && isequal(ax.YLim,[3 23]));
 assert(isequal(v.DisplayModel.Layers(1).limits,[1100 1250]));
-assert(tree.SelectedNodes.UserData.roi == 1);
+assert(browser.Data.roi == 1 && isequal(sort([browser.Data.openROIs{:}]),[1 2]));
 selectROI(1); assert(numel(tabs.Children) == 3); % Reuse existing tab.
 oldId = roi2.UserData;
 closeButton(roi2);
 assert(~isvalid(roi2) && v.Session.Zone == 1 && numel(tabs.Children) == 2);
+assert(isequal([browser.Data.openROIs{:}],1));
 closeButton(roi1);
 assert(~isvalid(roi1) && v.Session.Zone == 0 && isequal(tabs.SelectedTab,fovTab));
 selectROI(2); assert(numel(tabs.Children) == 2);
@@ -78,9 +79,7 @@ assert(isvalid(reopened) && isequal(tabs.SelectedTab,reopened));
 v.closeProject(); assert(isempty(findall(tabs,'Tag','image-context-tab')));
 fprintf('Image tabs test passed.\n');
     function selectROI(index)
-        nodes = findall(tree,'Tag','roi-node');
-        node = nodes(arrayfun(@(item)item.UserData.roi == index,nodes));
-        tree.SelectedNodes = node; tree.SelectionChangedFcn(tree,[]);
+        v.selectAgentLocation([1 1 index]);
     end
     function selectTab(tab)
         clickHeader(tab,'.select'); started = tic;

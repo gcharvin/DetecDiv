@@ -28,8 +28,7 @@ figure = viewer.widgetFigure('Display'); layout = findall(figure,'Tag','display-
 assert(layout.Value && strcmp(layout.Enable,'off'));
 layout.Value = false; layout.ValueChangedFcn(layout,[]);
 assert(isempty(findall(viewer.Figure,'Type','image')));
-tree = findall(viewer.widgetFigure('Projects'),'Tag','projects-tree');
-roiNode = findall(tree,'Tag','roi-node'); tree.SelectedNodes = roiNode; tree.SelectionChangedFcn(tree,[]);
+viewer.selectAgentLocation([1 1 1]);
 viewer.DisplayModel.setLimits(1,[0 1000]); viewer.DisplayModel.setLimits(2,[0 2000]);
 viewer.DisplayModel.setColor(4,'1 0 0');
 assert(strcmp(layout.Enable,'on') && ~layout.Value);
@@ -79,7 +78,7 @@ viewer.ROIs.setPattern([2 2 4 4]);
 assert(viewer.ROIs.Params.pattern.channelIndex == 2 && all(viewer.ROIs.Params.pattern.image == 600,'all'));
 assert(viewer.roiAxes().UserData.layer == 2);
 % A rendering error clears every previous panel, not only the active one.
-tree.SelectedNodes = roiNode; tree.SelectionChangedFcn(tree,[]);
+viewer.selectAgentLocation([1 1 1]);
 setVisible(viewer,1,true); setVisible(viewer,2,true); setVisible(viewer,3,false);
 assert(numel(panels(viewer)) == 2);
 source.image = double(original); source.image(1,1,4,2) = NaN;

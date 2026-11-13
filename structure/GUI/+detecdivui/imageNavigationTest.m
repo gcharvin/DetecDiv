@@ -7,8 +7,7 @@ r.channelid=1; r.display.channel={'Phase'}; p.fov.roi=r; original=r.image;
 v=detecdiv_ui(p,'Visible','off','DiscoverWorkspace',false,'LayoutFile','','AutoSaveLayout',false, ...
     'RecentProjectsFile','','RecentPipelinesFile','','RecentClassifiersFile','');
 cleanup=onCleanup(@()delete(v));
-tree=findall(v.widgetFigure('Projects'),'Tag','projects-tree'); node=findall(tree,'Tag','roi-node');
-tree.SelectedNodes=node; tree.SelectionChangedFcn(tree,[]); v.Host.show(); v.Host.focusWidget('Image'); settle();
+v.selectAgentLocation([1 1 1]); v.Host.show(); v.Host.focusWidget('Image'); settle();
 windows=matlab.internal.webwindowmanager.instance.windowList;
 window=windows(find(arrayfun(@(w)contains(w.URL,v.Host.App.Tag),windows),1));
 ax=v.roiAxes(); keyboard=findall(v.Figure,'Tag','image-keyboard');

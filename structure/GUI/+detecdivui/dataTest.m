@@ -24,7 +24,7 @@ assert(~v.Host.isWidgetVisible('Data') && isempty(v.Data.Series));
 legacy = v.Host.snapshot(); legacy.widgets = rmfield(legacy.widgets,'data');
 fid = fopen(fullfile(folder,'legacy.json'),'w'); fprintf(fid,'%s',jsonencode(legacy)); fclose(fid);
 assert(v.Host.restoreLayout(fullfile(folder,'legacy.json')) && ~v.Host.isWidgetVisible('Data'));
-tree = findall(v.widgetFigure('Projects'),'Tag','projects-tree'); choose(tree,1);
+v.selectAgentLocation([1 1 1]);
 v.Host.findCommand('Data').invoke();
 assert(v.Host.isWidgetVisible('Data') && isscalar(v.Data.Series));
 assert(v.Host.App.DocumentLayout.gridDimensions.h==2);
@@ -47,8 +47,8 @@ group = findall(v.widgetFigure('Data'),'Tag','data-group');
 group.Value = 'Intensity'; group.ValueChangedFcn(group,[]);
 assert(isscalar(findall(v.Data.Axes,'Type','image')),status.Text);
 v.Data.navigate(3); assert(v.annotationFrame()==3);
-choose(tree,3); assert(strcmp(group.Value,'Intensity') && isscalar(v.Data.Series));
-choose(tree,1); assert(strcmp(group.Value,'Intensity') && isscalar(v.Data.Series));
+v.selectAgentLocation([1 1 3]); assert(strcmp(group.Value,'Intensity') && isscalar(v.Data.Series));
+v.selectAgentLocation([1 1 1]); assert(strcmp(group.Value,'Intensity') && isscalar(v.Data.Series));
 variable.Value = 'Vector'; variable.ValueChangedFcn(variable,[]);
 curves = findall(v.Data.Axes,'Type','line'); assert(numel(curves)==4,status.Text);
 drawnow;
@@ -59,9 +59,9 @@ units = findall(v.widgetFigure('Data'),'Tag','data-time-units'); units.Value = '
 interval = findall(v.widgetFigure('Data'),'Tag','data-interval'); interval.Value = 2.5;
 units.ValueChangedFcn(units,[]); v.Data.navigate(10); assert(v.annotationFrame()==4);
 assert(isequal(ds.data,values) && isequal(r.data,ds) && all(r.image(:)==1));
-choose(tree,3);
+v.selectAgentLocation([1 1 3]);
 assert(strcmp(variable.Value,'Vector') && strcmp(group.Value,'Variable') && strcmp(units.Value,'Minutes'));
-choose(tree,1); assert(strcmp(variable.Value,'Vector')); v.Data.navigate(10);
+v.selectAgentLocation([1 1 1]); assert(strcmp(variable.Value,'Vector')); v.Data.navigate(10);
 if ~isempty(previewPath), v.Host.capture(previewPath); end
 % Non-temporal data must never navigate the image or show a frame marker.
 ds.type = 'generation'; v.Data.loadData(); v.Data.navigate(1);
@@ -69,10 +69,10 @@ assert(v.annotationFrame()==4 && isempty(findall(v.Data.Axes,'Tag','data-frame-m
 ds.type = 'temporal'; ds.data = values(1,:); v.Data.loadData();
 assert(contains(status.Text,'1 rows'),status.Text);
 % Switching targets clears snapshots immediately; never retains another ROI's curves.
-choose(tree,2); assert(isempty(v.Data.Series) && isempty(findall(v.Data.Axes,'Type','line')));
+v.selectAgentLocation([1 1 2]); assert(isempty(v.Data.Series) && isempty(findall(v.Data.Axes,'Type','line')));
 v.Data.loadData(); assert(strcmp(status.Text,'No dataseries'),status.Text);
 % Disk-backed series load into a scratch ROI, without populating live caches.
-r.data = ds; r.save('data'); r.data = dataseries(); choose(tree,1); v.Data.loadData();
+r.data = ds; r.save('data'); r.data = dataseries(); v.selectAgentLocation([1 1 1]); v.Data.loadData();
 assert(isscalar(v.Data.Series) && isempty(r.data.data));
 dataFigure = v.widgetFigure('Data'); dataAxes = v.Data.Axes;
 close(dataFigure); started = tic;
@@ -86,10 +86,6 @@ assert(~v.Host.isDocked('Data')); v.Host.setDocked('Data',true);
 assert(v.Host.restoreLayout(file) && ~v.Host.isDocked('Data') && v.Host.isWidgetVisible('Data'));
 v.Host.setDocked('Data',true); v.closeProject(1); assert(isempty(v.Data.Series));
 disp('Data test passed: Score types, immutable cached/disk snapshots, frame synchronization, context clearing, float/redock and old/new layouts.');
-end
-function choose(tree,index)
-nodes = findall(tree,'Tag','roi-node'); node = nodes(arrayfun(@(n)n.UserData.roi==index,nodes));
-tree.SelectedNodes = node; tree.SelectionChangedFcn(tree,[]);
 end
 function safeDelete(viewer)
 if isvalid(viewer), delete(viewer); end

@@ -18,8 +18,7 @@ source.display.selectedchannel = [true true true]; source.display.alpha = [1 1 0
 originalPixels = source.image; originalDisplay = source.display;
 viewer = detecdiv_ui(project,'Visible','off','LayoutFile','','AutoSaveLayout',false,'RecentPipelinesFile','');
 if ~keepOpen, cleanup = onCleanup(@()delete(viewer)); end
-tree = findall(viewer.widgetFigure('Projects'),'Tag','projects-tree');
-tree.SelectedNodes = findall(tree,'Tag','roi-node'); tree.SelectionChangedFcn(tree,[]);
+viewer.selectAgentLocation([1 1 1]);
 figure = viewer.widgetFigure('Display');
 table = findall(figure,'Tag','layers'); active = findall(figure,'Tag','channels');
 assert(strcmp(active.Visible,'off')); % Selection is exposed by the table only.

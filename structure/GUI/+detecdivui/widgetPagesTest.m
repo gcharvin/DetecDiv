@@ -27,8 +27,7 @@ assert(isscalar(shapes),'ROI draft should have one shape; found %d, image count 
     numel(shapes),numel(findall(v.roiAxes(),'Type','image')),size(assistant.Rects,1), ...
     findall(display,'Tag','roi-status').Text);
 back.ButtonPushedFcn(back,[]);
-tree=findall(v.widgetFigure('Projects'),'Tag','projects-tree');
-tree.SelectedNodes=findall(tree,'Tag','roi-node'); tree.SelectionChangedFcn(tree,[]);
+v.selectAgentLocation([1 1 1]);
 v.selectDisplayLayer('Mask');
 v.openObjects(); objects=v.widgetFigure('Objects'); assertFlat(objects);
 paint=findall(objects,'Tag','objects-contours');

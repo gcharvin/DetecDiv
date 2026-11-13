@@ -18,7 +18,7 @@ before={p.fov.roi(1).image,p.fov.roi(2).image}; metadata={p.fov.roi(1).display,p
 v=detecdiv_ui(p,'Visible','off','DiscoverWorkspace',false,'LayoutFile','','AutoSaveLayout',false, ...
     'RecentProjectsFile','','RecentPipelinesFile','','RecentClassifiersFile','');
 cleanup=onCleanup(@()closeViewer(v));
-tree=findall(v.widgetFigure('Projects'),'Tag','projects-tree');
+
 selectROI(1); model=v.DisplayModel;
 model.setLimits(1,[100 1000]); model.setLimits(2,[250 2000]); model.setColor(2,'0.123456789 0.6 0.9');
 model.setOpacity(2,.65); model.setOpacity(3,.3); model.setLabelStyle(3,'Contours',2.5);
@@ -87,8 +87,7 @@ if ~isempty(preview), v.Host.focusWidget('Display'); drawnow; v.Host.capture(pre
 draft.discard();
 disp('Display presets passed: name mapping, exact colors, contours, JSON, native menus, floating UI, frame/tab persistence, export parity and unchanged pixels/drafts.');
     function selectROI(index)
-        nodes=findall(tree,'Tag','roi-node'); node=nodes(arrayfun(@(n)n.UserData.roi==index,nodes));
-        tree.SelectedNodes=node; tree.SelectionChangedFcn(tree,[]);
+        v.selectAgentLocation([1 1 index]);
     end
 end
 function invalid(path,value)

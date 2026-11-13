@@ -18,8 +18,7 @@ p.fov.roi=[r second];
 v=detecdiv_ui(p,'Visible','off','DiscoverWorkspace',false,'LayoutFile','','AutoSaveLayout',false, ...
     'RecentProjectsFile','','RecentPipelinesFile','','RecentClassifiersFile','');
 cleanup=onCleanup(@()closeViewer(v));
-tree=findall(v.widgetFigure('Projects'),'Tag','projects-tree'); nodes=findall(tree,'Tag','roi-node');
-tree.SelectedNodes=nodes(arrayfun(@(n)n.UserData.roi==1,nodes)); tree.SelectionChangedFcn(tree,[]);
+v.selectAgentLocation([1 1 1]);
 v.selectDisplayLayer('Signal'); v.selectDisplayLayer('Mask');
 v.DisplayModel.setLimits(1,[500 5000]); v.DisplayModel.setLimits(2,[0 2000]);
 v.DisplayModel.setColor(2,'0 1 0'); v.DisplayModel.setOpacity(2,.4);

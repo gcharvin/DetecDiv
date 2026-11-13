@@ -31,7 +31,7 @@ cleanupViewer = onCleanup(@()closeViewer(v));
 v.Host.findCommand('Assistant').invoke();
 assert(v.Host.isWidgetVisible('Assistant') && v.Host.isDocked('Assistant'));
 reject(@()v.runAssistantAction('prepare_segmentation'),'detecdivui:AssistantTarget');
-tree = findall(v.widgetFigure('Projects'),'Tag','projects-tree');
+
 selectROI(1); prior = v.assistantTarget(); selectROI(2);
 reject(@()v.runAssistantAction('show_and_prepare',prior),'detecdivui:AssistantTargetChanged');
 r = p.fov.roi(2); pixels = r.image; metadata = r.display;
@@ -64,10 +64,7 @@ delete(v);
 disp('Assistant test passed.');
 
     function selectROI(index)
-        nodes = findall(tree,'Tag','roi-node');
-        node = nodes(arrayfun(@(n)n.UserData.roi==index,nodes));
-        tree.SelectedNodes = node;
-        tree.SelectionChangedFcn(tree,struct('SelectedNodes',node));
+        v.selectAgentLocation([1 1 index]);
     end
 end
 

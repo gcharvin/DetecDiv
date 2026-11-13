@@ -29,7 +29,9 @@ classdef Viewer < handle
         LayerDialog = []
         MovieTab = []
         MoviePage = []
-        Tree
+        ProjectBrowser
+        BrowserLevel = 'project'
+        BrowserProcessor = 0
         ProjectName
         DetailsPanel
         ProjectPath
@@ -116,7 +118,7 @@ classdef Viewer < handle
         ImageMenu
         DefineROIMenu
         ImageROIMenu
-        TreeROIMenu
+        BrowserROIMenu
         SaveProjectMenu
         DrawingROI = false
         GestureFrame = []
@@ -229,18 +231,19 @@ classdef Viewer < handle
                 'ButtonPushedFcn',@(~,~)obj.relinkRawData());
             nav = uigridlayout(obj.Host.widgetFigure('Projects'),[3 1]);
             nav.Padding = [4 4 4 4];
-            nav.RowHeight = {'1x',260,22};
-            obj.Tree = uitree(nav,'Tag','projects-tree', ...
-                'SelectionChangedFcn',@(~,~)obj.browseSelection());
-            obj.Tree.Tooltip = 'Browse open projects, FOVs and ROIs';
-            treeMenu = uicontextmenu(obj.Host.widgetFigure('Projects'));
-            obj.TreeROIMenu = uimenu(treeMenu,'Text','Define ROIs...','Enable','off', ...
+            nav.RowHeight = {'1x',168,22};
+            obj.ProjectBrowser = uihtml(nav,'Tag','projects-browser', ...
+                'HTMLSource',fullfile(fileparts(mfilename('fullpath')),'projectBrowser.html'), ...
+                'DataChangedFcn',{@detecdivui.Callback.eventWithSource, ...
+                    detecdivui.Callback(obj,'projectBrowserEvent')});
+            browserMenu = uicontextmenu(obj.Host.widgetFigure('Projects'));
+            obj.BrowserROIMenu = uimenu(browserMenu,'Text','Define ROIs...','Enable','off', ...
                 'MenuSelectedFcn',@(~,~)obj.openROITool());
-            obj.Tree.ContextMenu = treeMenu;
+            obj.ProjectBrowser.ContextMenu = browserMenu;
             details = uipanel(nav,'Title','Project','Tag','project-details');
             obj.DetailsPanel = details;
-            info = uigridlayout(details,[3 1]);
-            info.Padding = [6 4 6 4]; info.RowHeight = {22,54,'1x'};
+            info = uigridlayout(details,[4 1]);
+            info.Padding = [6 4 6 4]; info.RowHeight = {22,54,'1x',26};
             obj.ProjectName = uilabel(info,'Text','—','FontWeight','bold', ...
                 'Interpreter','none','Tag','project-name');
             pathRow = uigridlayout(info,[1 2]); pathRow.Padding = [0 0 0 0];
@@ -443,9 +446,10 @@ classdef Viewer < handle
             obj.Host.syncMenus();
             obj.ConstructionComplete = true;
         end
-        function addProject(obj,project,discoverRuns)
+        function index = addProject(obj,project,discoverRuns,deferView)
             % Add or focus a project; existing projects stay in the tree.
             if nargin < 3, discoverRuns = true; end
+            if nargin < 4, deferView = false; end
             assert(isa(project,'shallow') && isscalar(project), ...
                 'detecdivui:Project','A shallow project is required.');
             obj.noteSessionContent();
@@ -463,7 +467,6 @@ classdef Viewer < handle
                 obj.ViewStates{end+1} = struct('frame',1,'channel','','selectedROI',0);
                 obj.ProjectSources{end+1} = '';
                 index = numel(obj.Sessions);
-                obj.rebuildTree();
             elseif ~isequal(obj.Sessions{index}.Project,project)
                 session = obj.Sessions{index}; old = session.Project;
                 detecdivui.WorkspaceExposure.forget(old);
@@ -475,14 +478,16 @@ classdef Viewer < handle
                     session.selectPosition(position);
                     if zone > 0 && zone <= numel(project.fov(position).roi), session.selectZone(zone); end
                 end
-                obj.DisplayModels{index}.invalidate(); obj.rebuildTree();
+                obj.DisplayModels{index}.invalidate();
                 for k = 1:numel(obj.ImageViews)
                     if isequal(obj.ImageViews(k).project,old), obj.ImageViews(k).project = project; end
                 end
             end
-            obj.activate(index);
-            obj.selectProjectNode();
-            obj.refreshView(false);
+            if ~deferView
+                obj.activate(index);
+                obj.selectProjectNode();
+                obj.refreshView(false);
+            end
             detecdivui.WorkspaceExposure.publish(project);
             if ~isempty(issues), obj.widgetEvent('status',strjoin(issues,'; ')); end
         end
@@ -521,7 +526,7 @@ classdef Viewer < handle
             remaining = find(cellfun(@(session)isequal(session,active),obj.Sessions),1);
             if ~wasActive
                 obj.ActiveProject = remaining;
-                obj.rebuildTree(); obj.selectCurrentNode(); obj.refreshProjectInfo();
+                obj.selectCurrentNode(); obj.refreshProjectInfo();
                 if ~isempty(obj.RenderKey)
                     obj.RenderKey = sprintf('%d:%d:%d',remaining,obj.Session.Position,obj.Session.Zone);
                 end
@@ -530,7 +535,7 @@ classdef Viewer < handle
             obj.ActiveProject = 0;
             obj.Session = detecdivui.Session();
             obj.DisplayModel = [];
-            obj.rebuildTree();
+
             if ~isempty(obj.Sessions)
                 if isempty(remaining), remaining = min(index,numel(obj.Sessions)); end
                 obj.activate(remaining); obj.selectProjectNode();
@@ -1084,6 +1089,27 @@ classdef Viewer < handle
         function figure = widgetFigure(obj,name)
             figure = obj.Host.widgetFigure(name);
         end
+        function selectAgentLocation(obj,indices)
+            obj.selectBrowserLocation(indices(1),indices(2),indices(3));
+        end
+        function projectBrowserEvent(obj,~,event)
+            data = event.Data;
+            if ~isstruct(data) || ~isfield(data,'kind'), return; end
+            switch data.kind
+                case 'project'
+                    obj.selectBrowserLocation(data.index,0,0);
+                case 'fov'
+                    if data.project ~= obj.ActiveProject, return; end
+                    obj.selectBrowserLocation(data.project,data.index,0);
+                case 'roi'
+                    if data.project ~= obj.ActiveProject || data.fov ~= obj.Session.Position, return; end
+                    obj.selectBrowserLocation(data.project,data.fov,data.index);
+                case 'processor'
+                    if data.index >= 1 && data.index <= numel(obj.WorkspaceObjects)
+                        obj.showWorkspaceObject(data.index);
+                    end
+            end
+        end
         function name = connectCodex(obj)
             % A shared engine is scoped to this MATLAB session.
             if ~matlab.engine.isEngineShared
@@ -1505,7 +1531,7 @@ classdef Viewer < handle
             plane = obj.DisplayModel.read(channel,frame);
         end
         function roisChanged(obj)
-            obj.rebuildTree(); obj.selectCurrentNode(); obj.refreshProjectInfo(); obj.render();
+            obj.selectCurrentNode(); obj.refreshProjectInfo(); obj.render();
         end
         function showRoiPreview(obj,detections)
             delete(findall(obj.Axes,'Tag','roi-preview'));
@@ -1529,16 +1555,18 @@ classdef Viewer < handle
             obj.Classifiers.importWorkspace(entries);
             if any(strcmp({entries.kind},'classi')), obj.Host.setWidgetVisible('Classifier',true); end
             projects = find(strcmp({entries.kind},'shallow')); count = 0;
+            index = obj.ActiveProject;
             for k = projects
                 count = count+1;
                 obj.ProjectProgress.update(sprintf('Opening project %d / %d',count,numel(projects)),(count-1)/numel(projects));
-                obj.addProject(entries(k).object,false);
+                index = obj.addProject(entries(k).object,false,true);
             end
             if ~isempty(active)
-                index = obj.findProject(active);
-                if index > 0, obj.activate(index); end
+                activeIndex = obj.findProject(active);
+                if activeIndex > 0, index = activeIndex; end
             end
-            obj.rebuildTree(); obj.selectProjectNode(); obj.refreshView(false);
+            if index > 0, obj.activate(index); end
+            obj.selectProjectNode(); obj.refreshView(false);
             obj.Status.Text = 'Workspace refreshed';
         end
         function noteSessionContent(obj)
@@ -1581,18 +1609,20 @@ classdef Viewer < handle
         function discardSessionCapture(obj)
             obj.SessionParticipates = false;
         end
-        function restoreSession(obj)
+        function restoreSession(obj,refresh)
+            if nargin < 2, refresh = true; end
             key = 'DetecDivUISession';
             if ~isappdata(0,key), return; end
             state = getappdata(0,key);
             if ~isstruct(state) || ~isfield(state,'projects') || ~isfield(state,'classifiers'), return; end
             obj.SessionParticipates = true;
+            index = obj.ActiveProject;
             for k = 1:numel(state.projects)
                 project = state.projects{k};
                 if ~isa(project,'shallow') || ~isscalar(project) || ~isvalid(project), continue; end
-                obj.addProject(project,false);
+                index = obj.addProject(project,false,true);
                 if isfield(state,'projectSources') && numel(state.projectSources) >= k
-                    obj.ProjectSources{obj.ActiveProject} = state.projectSources{k};
+                    obj.ProjectSources{index} = state.projectSources{k};
                 end
             end
             for k = 1:numel(state.classifiers)
@@ -1603,8 +1633,12 @@ classdef Viewer < handle
             end
             if ~isempty(obj.Classifiers.Classifiers), obj.Host.setWidgetVisible('Classifier',true); end
             if isfield(state,'activeProject') && ~isempty(state.activeProject) && isvalid(state.activeProject)
-                index = obj.findProject(state.activeProject);
-                if index > 0, obj.activate(index); obj.selectProjectNode(); obj.refreshView(false); end
+                activeIndex = obj.findProject(state.activeProject);
+                if activeIndex > 0, index = activeIndex; end
+            end
+            if index > 0, obj.activate(index); end
+            if refresh && index > 0
+                obj.selectProjectNode(); obj.refreshView(false);
             end
         end
         function saveSession(obj)
@@ -1842,14 +1876,9 @@ classdef Viewer < handle
             end
             obj.LoadedObjects = [obj.LoadedObjects(keep) entry];
             obj.WorkspaceObjects = obj.mergeLoadedObjects(obj.WorkspaceObjects);
-            obj.rebuildTree();
+
             index = find(arrayfun(@(e)isequal(e.object,item),obj.WorkspaceObjects),1);
-            nodes = findall(obj.Tree,'Tag','workspace-object');
-            for node = nodes'
-                if node.UserData.object == index
-                    obj.Tree.SelectedNodes = node; obj.showWorkspaceObject(index); break;
-                end
-            end
+            if ~isempty(index), obj.showWorkspaceObject(index); end
         end
         function entries = mergeLoadedObjects(obj,entries)
             obj.LoadedObjects = obj.LoadedObjects(arrayfun(@(e)isvalid(e.object) && ~strcmp(e.kind,'pipeline'),obj.LoadedObjects));
@@ -2147,10 +2176,6 @@ classdef Viewer < handle
                 'MenuSelectedFcn',@(~,~)obj.reloadImage());
             obj.Host.menu(view,'Refresh Workspace', ...
                 'MenuSelectedFcn',@(~,~)obj.refreshWorkspace());
-            obj.Host.menu(view,'Expand Projects','Separator','on', ...
-                'MenuSelectedFcn',@(~,~)expand(obj.Tree,'all'));
-            obj.Host.menu(view,'Collapse Projects', ...
-                'MenuSelectedFcn',@(~,~)collapse(obj.Tree,'all'));
             obj.Host.addDockMenus(view);
             navigate = obj.Host.menu([],'Navigate');
             obj.ParentMenu = obj.Host.menu(navigate,'Parent FOV','Enable','off', ...
@@ -2188,101 +2213,78 @@ classdef Viewer < handle
                 if isequal(project,other) || sameId || samePath, index = k; return; end
             end
         end
-        function rebuildTree(obj)
-            % Flush queued expand/select commands before removing their nodes.
-            % R2026a's native TreeNodeManager can otherwise retain stale indices.
-            obj.Tree.SelectedNodes = [];
-            drawnow;
-            % Build away from the live peer. R2026a can fail inside HG set
-            % when native tree updates interleave with a large node batch.
-            parent = obj.Tree.Parent;
-            restoreParent = onCleanup(@()obj.restoreBrowserParent(parent));
-            obj.Tree.Parent = [];
-            drawnow;
-            delete(obj.Tree.Children);
+        function refreshProjectBrowser(obj)
+            if isempty(obj.ProjectBrowser) || ~isvalid(obj.ProjectBrowser), return; end
+            projects = struct('index',{},'name',{},'path',{});
             for k = 1:numel(obj.Sessions)
                 session = obj.Sessions{k};
                 if ~isempty(session.Classifier), continue; end
-                projectNode = obj.browserNode(obj.Tree,obj.projectName(session.Project), ...
-                    struct('project',k,'fov',0,'roi',0),'project-node');
-                [labels, indices] = session.positionItems();
-                for j = 1:numel(indices)
-                    fovNode = obj.browserNode(projectNode,labels{j}, ...
-                        struct('project',k,'fov',indices(j),'roi',0),'fov-node');
-                    % Inspect the hierarchy without changing session selection.
-                    rois = session.Project.fov(indices(j)).roi;
-                    for r = 1:numel(rois)
-                        if strlength(string(rois(r).id)) > 0 || ~isempty(rois(r).value) || ~isempty(rois(r).image)
-                            label = sprintf('ROI %d',r);
-                            if strlength(string(rois(r).id)) > 0
-                                label = sprintf('%s · %s',label,string(rois(r).id));
-                            end
-                            obj.browserNode(fovNode,label, ...
-                                struct('project',k,'fov',indices(j),'roi',r),'roi-node');
-                        end
-                    end
-                end
+                p = session.Project;
+                projects(end+1) = struct('index',k,'name',obj.projectName(p), ...
+                    'path',fullfile(char(string(p.io.path)),char(string(p.io.file)))); %#ok<AGROW>
             end
-            kinds = {'process'};
-            labels = {'Processors'};
-            for k = 1:numel(kinds)
-                indices = find(strcmp({obj.WorkspaceObjects.kind},kinds{k}));
-                if isempty(indices), continue; end
-                group = obj.browserNode(obj.Tree,labels{k}, ...
-                    struct('project',0,'fov',0,'roi',0,'object',0),'workspace-collection');
-                for j = indices
-                    entry = obj.WorkspaceObjects(j);
-                    name = char(string(entry.object.strid));
-                    if isempty(name)
-                        if isempty(entry.variables), name = ['Untitled ' class(entry.object)];
-                        else, name = entry.variables{1}; end
-                    end
-                    obj.browserNode(group,name, ...
-                        struct('project',0,'fov',0,'roi',0,'object',j),'workspace-object');
+            fovs = {}; fovIndices = []; rois = {}; roiIndices = [];
+            project = obj.ActiveProject; fov = 0; roi = 0;
+            openFovs = []; openROIs = [];
+            session = obj.Session;
+            if isempty(session.Classifier) && ~isempty(session.Project)
+                [fovs,fovIndices] = session.positionItems();
+                if ~strcmp(obj.BrowserLevel,'project')
+                    fov = session.Position;
+                    [rois,roiIndices] = session.zoneItems();
+                    if strcmp(obj.BrowserLevel,'roi'), roi = session.Zone; end
                 end
+                views = obj.ImageViews(arrayfun(@(view)isequal(view.project,session.Project),obj.ImageViews));
+                openFovs = [views([views.zone]==0).position];
+                openROIs = [views([views.position]==fov & [views.zone]>0).zone];
+            else
+                project = 0;
             end
-            clear restoreParent; % Publish the completed hierarchy in one step.
-            drawnow;
-            roots = obj.Tree.Children;
-            for k = 1:numel(roots), expand(roots(k)); end
+            processors = struct('index',{},'name',{});
+            for k = find(strcmp({obj.WorkspaceObjects.kind},'process'))
+                entry = obj.WorkspaceObjects(k);
+                name = char(string(entry.object.strid));
+                if isempty(name), name = 'Untitled Processor'; end
+                processors(end+1) = struct('index',k,'name',name); %#ok<AGROW>
+            end
+            data = struct('projects',{num2cell(projects)},'project',project, ...
+                'fovs',{fovs},'fovIndices',{num2cell(fovIndices)},'fov',fov, ...
+                'rois',{rois},'roiIndices',{num2cell(roiIndices)},'roi',roi, ...
+                'openFovs',{num2cell(openFovs)},'openROIs',{num2cell(openROIs)}, ...
+                'processors',{num2cell(processors)},'processor',obj.BrowserProcessor);
+            if ~isequal(obj.ProjectBrowser.Data,data), obj.ProjectBrowser.Data = data; end
         end
-        function restoreBrowserParent(obj,parent)
-            if isvalid(obj) && isgraphics(obj.Tree) && isgraphics(parent)
-                obj.Tree.Parent = parent;
-                obj.Tree.Layout.Row = 1; obj.Tree.Layout.Column = 1;
-            end
-        end
-        function browseSelection(obj)
-            nodes = obj.Tree.SelectedNodes;
-            if isempty(nodes), return; end
-            target = nodes(1).UserData;
-            if target.project == 0
-                if target.object > 0
-                    obj.showWorkspaceObject(target.object);
-                else
-                    obj.DetailsPanel.Title = nodes(1).Text;
-                    obj.ProjectName.Text = nodes(1).Text;
-                    obj.ProjectName.Tooltip = nodes(1).Text;
-                    obj.ProjectPath.Value = {'—'}; obj.ProjectPath.Tooltip = '';
-                    obj.CopyPath.UserData = ''; obj.CopyPath.Enable = 'off';
-                    obj.setProjectDetailsMode(false);
-                    obj.ProjectInfo.Data = {'Objects',numel(nodes(1).Children)};
+        function selectBrowserLocation(obj,project,fov,roi)
+            if obj.DrawingROI, return; end
+            assert(project >= 1 && project <= numel(obj.Sessions) && ...
+                isempty(obj.Sessions{project}.Classifier), ...
+                'Detective:BridgeSelection','Project is unavailable.');
+            session = obj.Sessions{project};
+            if fov > 0
+                [~,indices] = session.positionItems();
+                assert(ismember(fov,indices),'detecdivui:Position','FOV unavailable.');
+                if roi > 0
+                    [~,zones] = session.zoneItems(fov);
+                    assert(ismember(roi,zones),'detecdivui:Zone','ROI unavailable.');
                 end
-                return;
             end
-            obj.activate(target.project);
-            if target.fov > 0
-                if obj.Session.Position ~= target.fov || target.roi == 0
-                    obj.Session.selectPosition(target.fov);
-                end
-                obj.Session.selectZone(target.roi);
-                if target.roi > 0, obj.SelectedZone = target.roi; end
+            obj.activate(project);
+            obj.BrowserProcessor = 0;
+            obj.BrowserLevel = 'project';
+            if fov > 0
+                if session.Position ~= fov || roi == 0, session.selectPosition(fov); end
+                session.selectZone(roi);
+                obj.selectCurrentNode();
+                if roi > 0, obj.SelectedZone = roi; end
             end
-            if target.fov > 0, obj.selectCurrentNode(); end
-            obj.refreshView(target.fov > 0);
+            obj.refreshView(fov > 0);
         end
         function refreshProjectInfo(obj)
+            obj.refreshProjectBrowser();
             if ~isempty(obj.Session.Classifier), return; end
+            if obj.BrowserProcessor > 0 && obj.BrowserProcessor <= numel(obj.WorkspaceObjects)
+                obj.showWorkspaceObject(obj.BrowserProcessor); return;
+            end
             obj.setProjectDetailsMode(true);
             obj.DetailsPanel.Title = 'Project';
             obj.CopyPath.Tooltip = 'Copy the project folder path';
@@ -2291,6 +2293,30 @@ classdef Viewer < handle
             obj.CopyPath.Enable = 'off'; obj.ProjectInfo.Data = cell(0,2);
             if obj.ActiveProject == 0, return; end
             project = obj.Session.Project;
+            if ~strcmp(obj.BrowserLevel,'project') && obj.Session.Position > 0
+                position = project.fov(obj.Session.Position);
+                obj.setProjectDetailsMode(false);
+                obj.DetailsPanel.Title = 'FOV';
+                obj.ProjectName.Text = char(string(position.id));
+                if obj.Session.Zone > 0 && strcmp(obj.BrowserLevel,'roi')
+                    region = position.roi(obj.Session.Zone);
+                    obj.DetailsPanel.Title = 'ROI';
+                    obj.ProjectName.Text = char(string(region.id));
+                    obj.ProjectName.Tooltip = obj.ProjectName.Text;
+                    obj.ProjectInfo.Data = {'FOV',char(string(position.id)); ...
+                        'Channels',strjoin(cellstr(string(region.display.channel)),', '); ...
+                        'Extraction',region.getExtractionStatus(); ...
+                        'Bounds',mat2str(region.value)};
+                    return;
+                end
+                [~,indices] = obj.Session.zoneItems();
+                obj.ProjectName.Tooltip = obj.ProjectName.Text;
+                obj.ProjectInfo.Data = {'Position',obj.Session.Position; ...
+                    'ROIs',numel(indices); ...
+                    'Channels',strjoin(cellstr(string(position.channel)),', '); ...
+                    'Frames',max([0; double(position.frames(:))])};
+                return;
+            end
             obj.ProjectName.Text = obj.projectName(project);
             obj.ProjectName.Tooltip = obj.ProjectName.Text;
             folder = char(string(project.io.path)); name = char(string(project.io.file));
@@ -2306,18 +2332,20 @@ classdef Viewer < handle
             obj.ProjectPipelinesButton.Visible = obj.onOff(isProject);
             obj.ProjectPipelinesButton.Enable = obj.onOff(isProject && obj.ActiveProject > 0);
             info = obj.ProjectPipelinesButton.Parent;
-            nav = obj.DetailsPanel.Parent;
             if isProject
-                info.RowHeight{3} = 26; nav.RowHeight{2} = 152;
+                info.RowHeight = {22,54,26};
             else
-                info.RowHeight{3} = '1x'; nav.RowHeight{2} = 260;
+                info.RowHeight = {22,0,'1x'};
             end
         end
         function showWorkspaceObject(obj,index)
             entry = obj.WorkspaceObjects(index); item = entry.object;
             if ~isvalid(item), obj.refreshWorkspace(); return; end
+            obj.BrowserProcessor = index;
             labels = struct('classi','Classifier','process','Processor','pipeline','Pipeline');
             obj.setProjectDetailsMode(false);
+            obj.ProjectPipelinesButton.Parent.RowHeight = {22,54,'1x'};
+            obj.refreshProjectBrowser();
             obj.DetailsPanel.Title = labels.(entry.kind);
             obj.CopyPath.Tooltip = 'Copy the object folder path';
             name = char(string(item.strid));
@@ -2369,27 +2397,17 @@ classdef Viewer < handle
                 'channel',name,'selectedROI',obj.SelectedZone);
         end
         function selectCurrentNode(obj)
+            obj.BrowserProcessor = 0;
             if ~isempty(obj.Session.Classifier)
-                obj.Classifiers.selectROI(obj.Session.Classifier,obj.Session.Zone); return;
+                obj.Classifiers.selectROI(obj.Session.Classifier,obj.Session.Zone);
             end
-            nodes = findall(obj.Tree,'Type','uitreenode');
-            for k = 1:numel(nodes)
-                d = nodes(k).UserData;
-                if d.project == 0, continue; end
-                if d.project == obj.ActiveProject && d.fov == obj.Session.Position && d.roi == obj.Session.Zone
-                    obj.Tree.SelectedNodes = nodes(k);
-                    if isa(nodes(k).Parent,'matlab.ui.container.TreeNode'), expand(nodes(k).Parent); end
-                    return;
-                end
-            end
+            if obj.Session.Zone > 0, obj.BrowserLevel = 'roi';
+            elseif obj.Session.Position > 0, obj.BrowserLevel = 'fov';
+            else, obj.BrowserLevel = 'project'; end
         end
         function selectProjectNode(obj)
-            nodes = findall(obj.Tree,'Tag','project-node');
-            for k = 1:numel(nodes)
-                if nodes(k).UserData.project == obj.ActiveProject
-                    obj.Tree.SelectedNodes = nodes(k); return;
-                end
-            end
+            obj.BrowserProcessor = 0;
+            obj.BrowserLevel = 'project';
         end
         function openZone(obj,index)
             if obj.DrawingROI, return; end
@@ -2522,6 +2540,7 @@ classdef Viewer < handle
             if obj.ActiveImageView > k, obj.ActiveImageView = obj.ActiveImageView-1; end
             delete(tab); delete(menu);
             obj.syncImageTabStrip();
+            obj.refreshProjectBrowser();
         end
         function forgetImageViews(obj,project)
             obj.SwitchingImageView = true;
@@ -2550,7 +2569,10 @@ classdef Viewer < handle
         function refreshView(obj,loadImage)
             obj.cancelPreview();
             if nargin < 2, loadImage = true; end
-            obj.syncImageView();
+            if loadImage
+                if strcmp(obj.BrowserLevel,'project'), obj.selectCurrentNode(); end
+                obj.syncImageView();
+            end
             if ~isa(obj.Pipeline.OnStatus,'detecdivui.Callback'), obj.rebindCallbacks(); end
             obj.refreshProjectInfo();
             if ~isempty(obj.Data) && isvalid(obj.Data), obj.Data.setContext(); end
@@ -2566,7 +2588,7 @@ classdef Viewer < handle
             obj.AssistantSegmentationMenu.Enable = obj.onOff(obj.Session.Zone>0 && ~isClassifier);
             obj.ProjectRunsMenu.Enable = obj.onOff(~isempty(obj.Session.Project) && ~isClassifier);
             obj.DefineROIMenu.Enable = roiEnabled;
-            obj.ImageROIMenu.Enable = roiEnabled; obj.TreeROIMenu.Enable = roiEnabled;
+            obj.ImageROIMenu.Enable = roiEnabled; obj.BrowserROIMenu.Enable = roiEnabled;
             if isClassifier, obj.Pipeline.setContext(detecdivui.Session());
             else, obj.Pipeline.setContext(obj.Session); end
             obj.updateImageContext();
@@ -3307,11 +3329,6 @@ classdef Viewer < handle
         end
     end
     methods (Static, Access = private)
-        function node = browserNode(parent,text,data,tag)
-            % Navigation records stay on the MATLAB side.
-            node = uitreenode(parent,'Text',text,'Tag',tag,'NodeData',[]);
-            node.UserData = data;
-        end
         function name = projectName(project)
             name = char(string(project.io.file));
             if isempty(name), name = 'Untitled Project'; end

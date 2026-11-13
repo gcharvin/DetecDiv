@@ -12,7 +12,7 @@ viewer = detecdiv_ui(project,'Visible','off','DiscoverWorkspace',false,'LayoutFi
     'AutoSaveLayout',false,'RecentProjectsFile','','RecentPipelinesFile','');
 cleanup = onCleanup(@()closeViewer(viewer));
 menus = timerfindall('Tag','DetecDivDockMenu'); if ~isempty(menus), stop(menus); end
-tree = findall(viewer.widgetFigure('Projects'),'Tag','projects-tree'); choose(tree,1);
+viewer.selectAgentLocation([1 1 1]);
 assert(isempty(viewer.Objects) && isempty(viewer.Masks));
 viewer.openObjects(); widget = viewer.Objects;
 assert(viewer.Host.isWidgetVisible('Objects') && viewer.Host.isWidgetVisible('Display'));
@@ -73,10 +73,10 @@ assert(isequal(source.image,loaded.image));
 viewer.navigateDataFrame(source,2);
 assert(~any([widget.ObjectsRows.label]==7) && numel(widget.ObjectsRows)==2);
 stale = table.CellSelectionCallback;
-choose(tree,2); before = viewer.selectedAnnotation();
+viewer.selectAgentLocation([1 1 2]); before = viewer.selectedAnnotation();
 stale(table,struct('Indices',[1 1]));
 assert(isequal(viewer.selectedAnnotation(),before) && isequal(other.image,otherPixels) && isequal(other.cellModel,otherModel));
-choose(tree,1); selectLayer(resultLayer); viewer.openObjects();
+viewer.selectAgentLocation([1 1 1]); selectLayer(resultLayer); viewer.openObjects();
 viewer.Host.setDocked('Objects',false); viewer.Host.setDocked('Objects',true);
 assert(viewer.Objects==widget && viewer.annotationDraft(resultLayer)==draft);
 assert(viewer.Host.isWidgetVisible('Display'));
@@ -143,10 +143,6 @@ model = cellModel.normalize(model); cellModel.validate(model,'Throw',true);
 r.save([],false); r.load('Silent'); r.saveCellModel(model);
 end
 
-function choose(tree,index)
-nodes = findall(tree,'Tag','roi-node'); node = nodes(arrayfun(@(n)n.UserData.roi==index,nodes));
-tree.SelectedNodes = node; tree.SelectionChangedFcn(tree,[]);
-end
 
 function closeViewer(viewer)
 if ~isvalid(viewer), return; end

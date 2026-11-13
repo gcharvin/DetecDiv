@@ -11,8 +11,7 @@ viewer.Pipeline.OnStatus = @(message)error('test:StaleStatus','A legacy callback
 viewer.Pipeline.OnChanged = @()error('test:StaleChanged','A legacy callback must be rebound.');
 % Exercise the reported Patch -> openZone -> refreshView -> Pipeline path.
 ax = viewer.roiAxes();
-tree = findall(viewer.widgetFigure('Projects'),'Tag','projects-tree');
-node = findall(tree,'Tag','roi-node');
+browser = findall(viewer.widgetFigure('Projects'),'Tag','projects-browser');
 % The overlay's real callback is installed by the FOV renderer; a temporary
 % TIFF supplies raw pixels so that exact native callback can be used.
 folder = tempname; mkdir(folder); removeFolder = onCleanup(@()rmdir(folder,'s'));
@@ -23,7 +22,7 @@ project.fov.srclist = {dir(file)}; viewer.loadCurrentImage();
 viewer.Pipeline.OnStatus = @(message)error('test:StaleStatus','A legacy callback must be rebound.');
 overlay = findall(ax,'Tag','zone-overlay'); assert(isscalar(overlay));
 detecdivui.Callback.call(overlay.ButtonDownFcn,overlay,[]);
-assert(viewer.Session.Zone == 1 && isequal(tree.SelectedNodes,node));
+assert(viewer.Session.Zone == 1 && browser.Data.roi == 1);
 assert(isa(viewer.Pipeline.OnStatus,'detecdivui.Callback') && isa(viewer.Pipeline.OnChanged,'detecdivui.Callback'));
 item = findall(ax,'Type','image'); assert(isequal(item.CData,pixels));
 viewer.rebindCallbacks();

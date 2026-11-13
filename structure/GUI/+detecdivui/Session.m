@@ -48,10 +48,11 @@ classdef Session < handle
                 end
             end
         end
-        function [labels, indices] = zoneItems(obj)
+        function [labels, indices] = zoneItems(obj,position)
+            if nargin < 2, position = obj.Position; end
             labels = {}; indices = [];
-            if obj.Position == 0, return; end
-            zones = obj.Project.fov(obj.Position).roi;
+            if position == 0, return; end
+            zones = obj.Project.fov(position).roi;
             for k = 1:numel(zones)
                 if obj.isZone(zones(k))
                     indices(end+1) = k; %#ok<AGROW>

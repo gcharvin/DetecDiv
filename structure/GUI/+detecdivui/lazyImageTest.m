@@ -63,8 +63,7 @@ assert(strcmp(project.fov.srcpath{1},sourceFolder));
 assert(isequal(imagePixels(ax),pixels));
 assert(strcmp(relink.Visible,'off'));
 % Returning to a project node clears pixels without initiating a read.
-tree = findall(viewer.widgetFigure('Projects'),'Tag','projects-tree');
-tree.SelectedNodes = findall(tree,'Tag','project-node'); tree.SelectionChangedFcn(tree,[]);
+viewer.selectAgentLocation([1 0 0]);
 assert(isempty(findall(ax,'Type','image')));
 reads = getappdata(0,'DetecDivLazyTestReads');
 % Restoring an ROI context during metadata refresh must not load its H5.

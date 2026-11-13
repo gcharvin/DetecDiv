@@ -12,8 +12,7 @@ source.display.alpha = [1 .35]; source.display.contour = [false true]; source.di
 original = source.image; metadata = source.display;
 viewer = detecdiv_ui(project,'Visible','off','LayoutFile','','AutoSaveLayout',false,'RecentProjectsFile','','RecentPipelinesFile','');
 cleanup = onCleanup(@()delete(viewer));
-tree = findall(viewer.widgetFigure('Projects'),'Tag','projects-tree');
-tree.SelectedNodes = findall(tree,'Tag','roi-node'); tree.SelectionChangedFcn(tree,[]);
+viewer.selectAgentLocation([1 1 1]);
 figure = viewer.widgetFigure('Display'); active = findall(figure,'Tag','channels');
 active.Value = 2; active.ValueChangedFcn(active,[]);
 style = findall(figure,'Tag','mask-style'); width = findall(figure,'Tag','mask-width');

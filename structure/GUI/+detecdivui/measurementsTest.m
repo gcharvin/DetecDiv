@@ -30,7 +30,7 @@ assert(isempty(v.Measurements)&&~v.Host.isWidgetVisible('Measurements'));
 beforeOpening=v.Host.App.DocumentLayout;
 v.Host.findCommand('Measure Intensity...').invoke(); assert(v.Measurements.Active&&isempty(v.Measurements.Results));
 assert(isempty(findall(v.Figure,'Type','image')));
-tree=findall(v.widgetFigure('Projects'),'Tag','projects-tree'); selectROI(1);
+selectROI(1);
 m=v.Measurements; line=[2 5;20 5]; m.setGeometry('Line',line);
 assert(v.Host.Widgets.measurements.Showing,'The Measurements document is not showing after opening.');
 initial=v.Host.App.DocumentLayout;
@@ -117,8 +117,7 @@ assert(v.Host.Widgets.measurements.Docked&&v.Host.Widgets.measurements.Showing, 
 if ~isempty(preview), v.Host.capture(preview); end
 disp('Measurements passed: Score parity, RGB/physical units, live geometry/frame updates, view isolation, stale callbacks, CSV, drawing ownership and native docking/layout.');
     function selectROI(index)
-        nodes=findall(tree,'Tag','roi-node'); node=nodes(arrayfun(@(n)n.UserData.roi==index,nodes));
-        tree.SelectedNodes=node; tree.SelectionChangedFcn(tree,[]);
+        v.selectAgentLocation([1 1 index]);
     end
     function setFrame(frame)
         control=findall(v.Figure,'Tag','frame-number'); control.Value=frame; control.ValueChangedFcn(control,[]);

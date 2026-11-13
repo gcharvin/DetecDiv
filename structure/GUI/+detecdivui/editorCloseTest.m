@@ -11,8 +11,7 @@ for mode = 1:2
     viewer = detecdiv_ui(project,'Visible','off','DiscoverWorkspace',false, ...
         'LayoutFile','','AutoSaveLayout',false,'RecentProjectsFile','','RecentPipelinesFile','');
     cleanup = onCleanup(@()delete(viewer));
-    tree = findall(viewer.widgetFigure('Projects'),'Tag','projects-tree');
-    tree.SelectedNodes = findall(tree,'Tag','roi-node'); tree.SelectionChangedFcn(tree,[]);
+    viewer.selectAgentLocation([1 1 1]);
     if mode == 1, viewer.openTracksTool(); else, viewer.openContourTool(); end
     lastwarn(''); viewer.Host.App.close(); drawnow; pause(.2); drawnow;
     [message,~] = lastwarn;

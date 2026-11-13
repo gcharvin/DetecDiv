@@ -17,8 +17,7 @@ p=shallow(); p.io.file='Layer annotations'; p.fov.id='Position'; p.fov.roi=r;
 v=detecdiv_ui(p,'Visible','off','DiscoverWorkspace',false,'LayoutFile','','AutoSaveLayout',false, ...
     'RecentProjectsFile','','RecentPipelinesFile','','RecentClassifiersFile','');
 cleanup=onCleanup(@()delete(v));
-tree=findall(v.widgetFigure('Projects'),'Tag','projects-tree'); tree.SelectedNodes=findall(tree,'Tag','roi-node');
-tree.SelectionChangedFcn(tree,[]); v.Host.show(); v.Host.focusWidget('Display'); settle();
+v.selectAgentLocation([1 1 1]); v.Host.show(); v.Host.focusWidget('Display'); settle();
 initial=v.Host.snapshot();
 windows=matlab.internal.webwindowmanager.instance.windowList;
 window=windows(find(arrayfun(@(w)contains(w.URL,v.Host.App.Tag),windows),1));

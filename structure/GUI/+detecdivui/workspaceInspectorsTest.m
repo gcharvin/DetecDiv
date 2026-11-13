@@ -22,8 +22,7 @@ v = detecdiv_ui(p,'Visible','off','DiscoverWorkspace',false,'LayoutFile','', ...
     'AutoSaveLayout',false,'RecentProjectsFile','','RecentPipelinesFile','');
 cleanup = onCleanup(@()delete(v));
 menus = timerfindall('Tag','DetecDivDockMenu'); if ~isempty(menus), stop(menus); end
-tree = findall(v.widgetFigure('Projects'),'Tag','projects-tree');
-tree.SelectedNodes = findall(tree,'Tag','roi-node'); tree.SelectionChangedFcn(tree,[]);
+v.selectAgentLocation([1 1 1]);
 layers = findall(v.widgetFigure('Display'),'Tag','layers');
 event = struct('revision',layers.Data.revision,'action','select','index',2,'value',[]);
 layers.DataChangedFcn(layers,struct('Data',event));

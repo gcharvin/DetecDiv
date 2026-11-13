@@ -35,8 +35,8 @@ assert(~isempty(detecdivui.WorkspaceLayout.tile(v.Host.App.DocumentLayout,'works
 assert(isequal(v.Session.Classifier,c) && v.Session.Zone == 1);
 assert(isequal(v.Session.Project.fov(1).roi(1),c.roi(1)));
 assert(isequal(v.Classifiers.Current,c));
-projects = findall(v.widgetFigure('Projects'),'Tag','projects-tree');
-assert(isscalar(projects.Children) && strcmp(projects.Children.Text,'Real project'));
+projects = findall(v.widgetFigure('Projects'),'Tag','projects-browser');
+assert(isscalar(projects.Data.projects) && strcmp(projects.Data.projects{1}.name,'Real project'));
 assert(isempty(findall(projects,'Text','Classifiers')));
 rois = findall(v.widgetFigure('Classifier'),'Tag','classifier-rois');
 assert(strcmp(v.Classifiers.Mode,'Review') && ~any(rois.ColumnEditable));
@@ -98,7 +98,7 @@ assert(saved.classiObj.trainingParam.epochs == 25 && numel(saved.classiObj.roi) 
 assert(isequal(saved.classiObj.trainingset,2) && isequal(trainingBounds.resolve(saved.classiObj,2),[1 2]));
 v.loadCurrentImage(); assert(isequal(c.roi(1).image,[]) && ~isempty(c.roi(2).image));
 % Return to a real project without exposing the transient classifier adapter.
-projects.SelectedNodes = projects.Children(1); projects.SelectionChangedFcn(projects,[]);
+v.selectAgentLocation([1 0 0]);
 assert(isempty(v.Session.Classifier) && isequal(v.Session.Project,p));
 other = classi(folder,'Second',5); v.Classifiers.add(other);
 stale(rois,struct('Indices',[2 3],'NewData','Test'));

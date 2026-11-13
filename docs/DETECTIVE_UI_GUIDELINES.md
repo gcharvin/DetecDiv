@@ -8,7 +8,7 @@ The requirements below supersede the earlier French labels, renamed data concept
 - **English UI.** Menus, labels, tooltips, status messages and app-generated errors use English. Preserve user-provided project, FOV, ROI and channel names verbatim.
 - **Conventional menu bar.** Use File, Edit, View, Navigate and Help. Commands must invoke available actions; do not add placeholder commands suggesting unsupported capabilities.
 - **DetecDiv vocabulary.** Use Project, FOV, ROI, Classifier, Processor and Pipeline. Do not replace FOV and ROI with a new naming scheme.
-- **One project tree.** Show the actual Project → FOV → ROI hierarchy, with multiple open projects in the same tree. Project navigation and task-oriented tools complement one another.
+- **Linked project tables.** Show open projects, FOVs for the selected project, and ROIs for the selected FOV in independently scrollable tables. Show selection in blue and identify open Image tabs with green. The properties panel follows the selected row.
 - **Image first.** Keep the central viewport dominant. The Projects and Display panels can be hidden through View.
 - **Real docking.** Projects, Image, Display, Pipeline, Objects and Data are independent native docking documents. Each can float, redock or change position without reconstructing its contents. Native document Close hides it; View reopens the same controls and retains scientific drafts. Application/project close retains its explicit unsaved-edit handling. Save and restore the workspace layout across launches, and preserve older saved arrangements when adding documents.
 - **No explanatory paragraphs in the layout.** Remove onboarding text, next-step essays, disclaimers and decorative workflow slogans. Use concise control labels and MATLAB tooltips. Keep the bottom status bar for the current view or an actionable error. Hover-driven status help can be added if it works reliably with native components; standard tooltips are the initial implementation.
@@ -22,7 +22,7 @@ The requirements below supersede the earlier French labels, renamed data concept
 5. Show reference ROI geometry as reference geometry. Do not infer tracking or drift correction. Clear old pixels after a failed read.
 6. Contextual tools expose useful defaults first, with detailed parameters and the pipeline available on demand. Guiding an action must not require a permanent tutorial beside the image.
 7. Treatment commands must make selection, output naming and replacement behavior clear. Scientific logic stays in backend modules; pipelines retain provenance.
-8. Native tooltips and enabled/disabled commands communicate availability. The colour of a contour is not the only selection cue; the project tree also identifies the active ROI.
+8. Tooltips and enabled or disabled commands communicate availability. The ROI table identifies the active ROI.
 9. Every integration from Score, DetecDiv, Workflow or Pipeline must review progress UI and caller/destination ownership. Long operations show a scoped widget/footer indicator before blocking; reuse real backend callbacks and preserve cancellation where supported. Use indeterminate progress without a measurable fraction. Hidden-widget work falls back to a visible owner. See `DETECTIVE_UI_PROGRESS.md` and regenerate the audit when adding a handoff.
 10. Keep Pipeline's operational view compact: an always-visible Open/Recent tree above one graph, then New Run/Settings and status. Single-clicking a template opens or activates its retained draft. Avoid redundant template dropdowns and nested navigation tabs. New Run/common settings belong in a dialog; the current Advanced bridge reuses pipeline2 with the same configuration and run identity. The future larger dockable editor must preserve pipeline2's features and share the same draft rather than create a parallel settings store.
 11. Define ROIs on the main Image viewport, through an assistant opened explicitly by Define ROIs... or a pipeline step. Do not show a permanent ROIs tab at launch. Done dismisses the assistant without discarding pending geometry; inactive tools must release image gestures/handles. Keep it usable independently of pipelines; no Workflow image window in the new viewer path. Distinguish preview, project ROI creation and definition transfer to a run. Reuse engine packages, and keep pixel extraction explicit.
@@ -70,7 +70,7 @@ Project import, drag-and-drop, ROI construction and analysis actions share this 
 
 ## Remaining design decisions
 
-- Classifier owns the classifier library, ROI dataset and configuration. Keep classifiers out of Projects. Processors remain a typed collection in Projects. Pipeline templates remain in Pipeline; project run browsing belongs in the context panel below the Projects tree.
+- Classifier owns the classifier library, ROI dataset and configuration. Projects includes a processor selector when workspace processors are available. Pipeline displays templates and runs, and the project properties link to those records.
 - Extend the implemented layers/contrast controls to semantic mask rendering and scientific editing tools.
 - Decide when single-click selection should be distinguished from double-click opening for grouped actions.
 - Stabilize keyboard navigation, minimum window size and multi-monitor layout migration.

@@ -27,19 +27,7 @@ switch char(action)
         indices = [varargin{:}];
         validateattributes(indices,{'numeric'},{'vector','numel',3,'integer','nonnegative','finite'});
         assert(indices(1)>0,'Detective:BridgeSelection','Expected a positive project index.');
-        tree = findall(viewer.widgetFigure('Projects'),'Tag','projects-tree');
-        nodes = findall(tree,'Type','uitreenode');
-        selected = [];
-        for k = 1:numel(nodes)
-            data = nodes(k).UserData;
-            if isstruct(data) && all(isfield(data,{'project','fov','roi'})) && ...
-                    isequal([data.project data.fov data.roi],indices)
-                selected = nodes(k); break;
-            end
-        end
-        assert(~isempty(selected),'Detective:BridgeSelection','Project, FOV or ROI is unavailable.');
-        tree.SelectedNodes = selected;
-        detecdivui.Callback.call(tree.SelectionChangedFcn,tree,[]);
+        viewer.selectAgentLocation(indices);
         result = viewer.agentState();
     otherwise
         error('Detective:BridgeAction','Unknown bridge action.');

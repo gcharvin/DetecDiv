@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+* {box-sizing:border-box}
+body {margin:0;height:100vh;overflow:hidden;background:#f4f4f4;color:#222;font:12px "Segoe UI",sans-serif}
+main {display:flex;flex-direction:column;height:100%;gap:5px;overflow:auto}
+section {display:flex;flex-direction:column;min-height:48px;flex:var(--weight,1) 1 var(--height,48px)}
+section[hidden] {display:none}
+h2 {font:600 12px "Segoe UI",sans-serif;margin:0;padding:3px 5px}
+.scroll {min-height:0;overflow:auto;border:1px solid #bcbcbc;background:#fff;flex:1}
+table {width:100%;table-layout:fixed;border-collapse:separate;border-spacing:0}
+th,td {height:22px;padding:2px 6px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+th {position:sticky;top:0;background:#ececec;border-bottom:1px solid #c7c7c7;font-weight:600}
+td {border-bottom:1px solid #eee}
+tr[tabindex]:hover td {background:#edf4fb}
+tr.open td {background:#e1f2e5;color:#1e6639}
+tr.selected td,tr.selected:hover td {background:#d4e8fa;color:#152c43}
+tr.open.selected td:first-child {box-shadow:inset 3px 0 #288147}
+tr:focus-visible {outline:1px solid #2879b3;outline-offset:-1px}
+#processors {flex:none;padding:0 2px}
+#processors select {width:100%;font:inherit}
+</style>
+</head>
+<body>
+<main>
+  <section id="project"><h2>Projects</h2><div class="scroll"><table aria-label="Projects">
+    <thead><tr><th>Project</th><th>Path</th></tr></thead><tbody></tbody>
+  </table></div></section>
+  <section id="fov" hidden><h2>FOVs</h2><div class="scroll"><table aria-label="FOVs">
+    <thead><tr><th>FOV</th></tr></thead><tbody></tbody>
+  </table></div></section>
+  <section id="roi" hidden><h2>ROIs</h2><div class="scroll"><table aria-label="ROIs">
+    <thead><tr><th>ROI</th></tr></thead><tbody></tbody>
+  </table></div></section>
+  <div id="processors" hidden><select aria-label="Workspace processors"></select></div>
+</main>
+<script>
+function setup(component) {
+    let state = {}, sequence = 0;
+    const sections = {};
+    for (const kind of ['project','fov','roi']) {
+        const section = document.getElementById(kind);
+        sections[kind] = {section, body:section.querySelector('tbody'), key:'', context:''};
+    }
+    function select(kind,index) {
+        component.Data = {kind,index,project:state.project,fov:state.fov,sequence:++sequence};
+    }
+    const processorPicker = document.querySelector('#processors select');
+    processorPicker.onchange = () => {
+        if (processorPicker.value) select('processor',Number(processorPicker.value));
+    };
+    function render(kind, rows, selected, open, context) {
+        const view = sections[kind];
+        view.section.hidden = kind !== 'project' && rows.length === 0;
+        view.section.style.setProperty('--height', Math.min(220,44+22*rows.length)+'px');
+        view.section.style.setProperty('--weight', rows.length > 6 ? 1 : 0);
+        const key = JSON.stringify(rows);
+        if (view.key !== key || view.context !== context) {
+            const fragment = document.createDocumentFragment();
+            for (const [index,...values] of rows) {
+                const row = document.createElement('tr');
+                row.dataset.index = index;
+                row.tabIndex = 0;
+                for (const value of values) {
+                    const cell = document.createElement('td');
+                    cell.textContent = value;
+                    cell.title = value;
+                    row.append(cell);
+                }
+                row.onclick = () => select(kind,index);
+                row.onkeydown = event => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        select(kind,index);
+                    }
+                };
+                fragment.append(row);
+            }
+            view.body.replaceChildren(fragment);
+            if (view.context !== context) view.body.closest('.scroll').scrollTop = 0;
+            view.key = key;
+            view.context = context;
+        }
+        let active;
+        for (const row of view.body.rows) {
+            const index = Number(row.dataset.index);
+            row.classList.toggle('open',open.includes(index));
+            row.classList.toggle('selected',index === selected);
+            row.setAttribute('aria-selected',String(index === selected));
+            if (index === selected) active = row;
+        }
+        if (active && view.selected !== active) active.scrollIntoView({block:'nearest'});
+        view.selected = active;
+    }
+    function update() {
+        const data = component.Data;
+        if (!data || !Object.prototype.hasOwnProperty.call(data,'projects')) return;
+        const array = value => Array.isArray(value) ? value : value == null ? [] : [value];
+        state = data;
+        const fovIndices = array(data.fovIndices), roiIndices = array(data.roiIndices);
+        render('project',array(data.projects).map(p => [p.index,p.name,p.path]),data.project,[],'');
+        render('fov',array(data.fovs).map((label,i) => [fovIndices[i],label]),data.fov,array(data.openFovs),data.project);
+        render('roi',array(data.rois).map((label,i) => [roiIndices[i],label]),data.roi,array(data.openROIs),data.project+':'+data.fov);
+        const processors = array(data.processors);
+        processorPicker.parentElement.hidden = !processors.length;
+        processorPicker.replaceChildren(new Option('Processors',''),
+            ...processors.map(p => new Option(p.name,p.index)));
+        processorPicker.value = data.processor ? String(data.processor) : '';
+    }
+    component.addEventListener('DataChanged',update);
+    update();
+    document.body.dataset.ready = 'true';
+}
+</script>
+</body>
+</html>

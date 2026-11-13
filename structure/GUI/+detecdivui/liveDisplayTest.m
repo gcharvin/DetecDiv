@@ -17,11 +17,7 @@ viewer = detecdiv_ui(project,'Visible','off','DiscoverWorkspace',false, ...
     'LayoutFile','','AutoSaveLayout',false,'RecentProjectsFile','','RecentPipelinesFile','');
 cleanup = onCleanup(@()delete(viewer));
 stop(timerfindall('Tag','DetecDivDockMenu'));
-tree = findall(viewer.widgetFigure('Projects'),'Tag','projects-tree');
-nodes = findall(tree,'Tag','roi-node');
-first = nodes(arrayfun(@(node)node.UserData.roi == 1,nodes));
-second = nodes(arrayfun(@(node)node.UserData.roi == 2,nodes));
-tree.SelectedNodes = first; tree.SelectionChangedFcn(tree,[]);
+viewer.selectAgentLocation([1 1 1]);
 slider = findall(viewer.Figure,'Tag','time-slider');
 frameField = findall(viewer.Figure,'Tag','frame-number');
 histogram = findall(viewer.widgetFigure('Display'),'Tag','display-histogram');
@@ -57,9 +53,9 @@ final = limits+[2 -2]; range.Value = final; range.ValueChangedFcn(range,[]);
 settle(); assert(isequal(viewer.DisplayModel.Layers(1).limits,final));
 % A pending drag belongs to its original ROI; navigation cancels it.
 slider.ValueChangingFcn(slider,struct('Value',4));
-tree.SelectedNodes = second; tree.SelectionChangedFcn(tree,[]);
+viewer.selectAgentLocation([1 1 2]);
 selected = frameField.Value; settle(); assert(frameField.Value == selected);
-tree.SelectedNodes = first; tree.SelectionChangedFcn(tree,[]);
+viewer.selectAgentLocation([1 1 1]);
 viewer.Host.show(); viewer.Host.focusWidget('Display'); settle();
 windows = matlab.internal.webwindowmanager.instance.windowList;
 window = windows(arrayfun(@(w)contains(w.URL,viewer.Host.App.Tag),windows)); assert(isscalar(window));
