@@ -21,6 +21,7 @@ testOpenAIResponse(resolve,prompt);
 testOpenAITools();
 testHubQwen();
 testCohere();
+testChatGPT();
 
 folder = tempname; mkdir(folder); cleanupFiles = onCleanup(@()rmdir(folder,'s'));
 p = shallow(); p.io.path = folder; p.io.file = 'Assistant project'; p.fov.id = 'Position';
@@ -143,14 +144,24 @@ assert(contains(statusField.Text,'Test passed'),statusField.Text);
 providerField.Value = 'OpenAI';
 providerField.ValueChangedFcn(providerField,[]);
 assert(strcmp(modelField.Value,'gpt-6.1-terra') && strcmp(keyButton.Visible,'on'));
+oldKeyButtonText = keyButton.Text;
 modelField.Value = 'test-persisted-model';
 providerField.Value = 'Cohere';
 providerField.ValueChangedFcn(providerField,[]);
 assert(strcmp(modelField.Value,'command-r7b-12-2024') && strcmp(keyButton.Visible,'on'));
 modelField.Value = 'test-cohere-model';
+chatGPTAccount = detecdivui.AssistantChatGPT.account();
+if ~chatGPTAccount.signedIn
+    providerField.Value = 'ChatGPT';
+    providerField.ValueChangedFcn(providerField,[]);
+    picker = findall(settingsWindow,'Tag','assistant-settings-chatgpt-model');
+    assert(strcmp(picker.Visible,'on') && strcmp(modelField.Visible,'off'));
+    assert(strcmp(keyButton.Text,'Continue with ChatGPT') && strcmp(testButton.Enable,'on'));
+end
 providerField.Value = 'OpenAI';
 providerField.ValueChangedFcn(providerField,[]);
 assert(strcmp(modelField.Value,'test-persisted-model'));
+assert(strcmp(keyButton.Text,oldKeyButtonText));
 providerField.Value = 'Simulated';
 providerField.ValueChangedFcn(providerField,[]);
 assert(strcmp(modelField.Visible,'off') && strcmp(keyButton.Visible,'off'));
@@ -164,7 +175,7 @@ applyButton.ButtonPushedFcn(applyButton,[]);
 assert(~isgraphics(settingsWindow));
 saved = getpref('DetecDivUI','AssistantSettings');
 assert(isequal(saved,struct('provider','Simulated', ...
-    'models',struct('OpenAI','test-persisted-model','Cohere','test-cohere-model'), ...
+    'models',struct('OpenAI','test-persisted-model','Cohere','test-cohere-model','ChatGPT',''), ...
     'budget',struct('inputTokens',6144,'outputTokens',100))));
 saved.provider = 'OpenAI';
 saved.model = saved.models.OpenAI;
@@ -284,6 +295,118 @@ assert(strcmp(answer,'DETECTIVE_OK') && isempty(draft));
         assert(strcmp(method,'POST') && strcmp(path,'/assistant/chat'));
         assert(contains(payload.message,'DETECTIVE_OK') && ~contains(payload.message,'detective_action'));
         reply = struct('answer','DETECTIVE_OK');
+    end
+end
+
+function testChatGPT()
+callback = detecdivui.ChatGPTCallback();
+cleanup = onCleanup(@()delete(callback));
+requestCallback('state=wrong&code=ignored');
+requestCallback(['state=' callback.State '&code=test%2Bcode&client_id=oaiapp_test']);
+parameters = callback.wait(@()true);
+assert(strcmp(parameters.code,'test+code') && strcmp(parameters.client_id,'oaiapp_test'));
+assert(~contains(callback.RedirectURI,'localhost') && numel(callback.Challenge)==43);
+assert(strcmp(detecdivui.ChatGPTCallback.form(struct('text','two & three')),'text=two+%26+three'));
+grant = struct('grant_type','authorization_code','code',parameters.code,'redirect_uri',callback.RedirectURI);
+request = detecdivui.AssistantChatGPT.requestMessage('POST','',grant,'application/json');
+request = request.complete(matlab.net.URI('https://auth.openai.com/api/accounts/oauth/token'));
+assert(strcmp(char(request.Body.Payload),detecdivui.ChatGPTCallback.form(grant)));
+type = request.getFields('Content-Type');
+assert(startsWith(char(type.Value),'application/x-www-form-urlencoded'));
+prompt = struct('input','essai BF');
+request = detecdivui.AssistantChatGPT.requestMessage('POST','fixture',prompt,'text/event-stream');
+request = request.complete(matlab.net.URI('https://api.openai.com/v1/responses'));
+assert(isequal(jsondecode(native2unicode(request.Body.Payload,'UTF-8')),prompt));
+
+generator = java.security.KeyPairGenerator.getInstance('RSA');
+generator.initialize(2048);
+keys = generator.generateKeyPair();
+publicKey = keys.getPublic();
+encoder = java.util.Base64.getUrlEncoder().withoutPadding();
+key = struct('kid','test','kty','RSA','use','sig', ...
+    'n',char(encoder.encodeToString(publicKey.getModulus().toByteArray())), ...
+    'e',char(encoder.encodeToString(publicKey.getPublicExponent().toByteArray())));
+header = struct('alg','RS256','kid','test');
+claims = struct('iss','https://auth.openai.com','aud','oaiapp_test','nonce',callback.Nonce, ...
+    'sub','test-user','exp',detecdivui.ChatGPTProfile.timestamp()+120);
+signed = [encode(header) '.' encode(claims)];
+signature = java.security.Signature.getInstance('SHA256withRSA');
+signature.initSign(keys.getPrivate());
+signature.update(int8(signed));
+jwt = [signed '.' char(encoder.encodeToString(signature.sign()))];
+jwks = struct('keys',key);
+identity = detecdivui.AssistantChatGPT.validateIdentity(jwt,jwks,'oaiapp_test',callback.Nonce);
+assert(strcmp(identity.sub,'test-user'));
+reject(@()detecdivui.AssistantChatGPT.validateIdentity(jwt,jwks,'oaiapp_test','invalid'), ...
+    'detecdivui:ChatGPTIdentity');
+reject(@()detecdivui.AssistantChatGPT.validateIdentity(jwt,jwks,'oaiapp_other',callback.Nonce), ...
+    'detecdivui:ChatGPTIdentity');
+claims.sub = 'altered';
+parts = split(string(jwt),'.');
+forged = [char(parts(1)) '.' encode(claims) '.' char(parts(3))];
+reject(@()detecdivui.AssistantChatGPT.validateIdentity(forged,jwks,'oaiapp_test',callback.Nonce), ...
+    'detecdivui:ChatGPTIdentity');
+
+budget = detecdivui.AssistantIntent.defaultBudget();
+round = 0;
+[answer,draft] = detecdivui.AssistantChatGPT.chat('List channels','test-model',budget,@dispatch,@send);
+assert(strcmp(answer,'The view contains BF.') && isempty(draft) && round==2);
+[answer,draft] = detecdivui.AssistantChatGPT.chat('Reply with DETECTIVE_OK.','test-model',budget,[],@send);
+assert(strcmp(answer,'DETECTIVE_OK') && isempty(draft));
+reject(@()detecdivui.AssistantChatGPT.streamResponse('data: [DONE]',''),'detecdivui:ChatGPTStream');
+failure = sprintf('data: {"type":"response.failed","response":{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}}\r\n\r\n');
+reject(@()detecdivui.AssistantChatGPT.streamResponse(failure,'test-request'),'detecdivui:ChatGPTRequest');
+
+    function encoded = encode(data)
+        bytes = unicode2native(jsonencode(data),'UTF-8');
+        encoded = char(encoder.encodeToString(typecast(bytes,'int8')));
+    end
+    function requestCallback(query)
+        uri = java.net.URI(callback.RedirectURI);
+        socket = java.net.Socket('127.0.0.1',uri.getPort());
+        close = onCleanup(@()socket.close());
+        request = sprintf('GET /auth/callback?%s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n',query);
+        socket.getOutputStream().write(int8(request),0,numel(request));
+        socket.shutdownOutput();
+    end
+    function result = send(payload)
+        round = round+1;
+        assert(strcmp(payload.model,'test-model') && payload.stream && ~payload.store && ~isfield(payload,'max_output_tokens'));
+        streamItems = '';
+        switch round
+            case 1
+                namespace = payload.tools{1};
+                assert(strcmp(namespace.type,'namespace') && strcmp(namespace.tools{1}.name,'detective'));
+                item = struct('type','function_call','id','fc_test','name','detective','namespace','detective_ui', ...
+                    'call_id','call_test','arguments','{"action":"list_channels","argument":null}');
+                streamItems = doneEvent(item);
+                output = [];
+            case 2
+                assert(strcmp(payload.input{end-1}.namespace,'detective_ui'));
+                assert(strcmp(payload.input{end}.call_id,'call_test') && strcmp(payload.input{end}.output,'1. BF'));
+                output = textReply('The view contains BF.');
+                output.id = 'msg_test';
+                streamItems = doneEvent(output);
+            case 3
+                assert(~isfield(payload,'tools') && numel(payload.input)==1);
+                output = textReply('DETECTIVE_OK');
+        end
+        reply = struct('type','response.completed','response',struct('status','completed','output',output));
+        sse = sprintf('event: response.created\r\ndata: {"type":"response.created"}\r\n\r\n%sdata: %s\r\n\r\n', ...
+            streamItems,jsonencode(reply));
+        result = detecdivui.AssistantChatGPT.streamResponse(sse,'test-request');
+        assert(numel(result.output)==1);
+    end
+    function event = doneEvent(item)
+        event = sprintf('data: %s\r\n\r\n', ...
+            jsonencode(struct('type','response.output_item.done','output_index',0,'item',item)));
+    end
+    function result = dispatch(action,argument)
+        assert(strcmp(action,'list_channels') && isempty(argument));
+        result = struct('message','1. BF','prepared',false);
+    end
+    function output = textReply(message)
+        output = struct('type','message','content',struct('type','output_text','text',message));
     end
 end
 

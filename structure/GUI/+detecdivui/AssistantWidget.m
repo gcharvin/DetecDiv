@@ -15,7 +15,7 @@ classdef AssistantWidget < handle
         Busy = false
         SettingsWindow = []
         Settings = struct('provider','Simulated','models', ...
-            struct('OpenAI','gpt-6.1-terra','Cohere','command-r7b-12-2024'))
+            struct('OpenAI','gpt-6.1-terra','Cohere','command-r7b-12-2024','ChatGPT',''))
     end
     properties (Constant,Access=private)
         PreferenceGroup = 'DetecDivUI'
@@ -113,6 +113,10 @@ classdef AssistantWidget < handle
             end
         end
         function [message,result] = remoteChat(obj,prompt,provider,model,budget,dispatch)
+            if strcmp(provider,'ChatGPT')
+                [message,result] = detecdivui.AssistantChatGPT.chat(prompt,model,budget,dispatch);
+                return;
+            end
             if strcmp(provider,obj.HubProvider)
                 [message,result] = detecdivui.AssistantHub.chat(prompt,obj.Viewer.Hub.settings(),budget,dispatch);
                 return;
@@ -140,8 +144,7 @@ classdef AssistantWidget < handle
             model = uieditfield(grid,'text','Tag','assistant-settings-model');
             keyLabel = uilabel(grid,'Text','API key');
             key = uibutton(grid,'Tag','assistant-settings-key', ...
-                'Tooltip','Open the MATLAB vault prompt. Saving there takes effect immediately.', ...
-                'ButtonPushedFcn',@(~,~)changeKey());
+                'ButtonPushedFcn',@(~,~)accountAction());
             uilabel(grid,'Text','Input budget');
             input = uieditfield(grid,'numeric','Value',obj.Budget.inputTokens,'Limits',[1 Inf], ...
                 'RoundFractionalValues','on','Tag','assistant-settings-input-budget');
@@ -150,21 +153,28 @@ classdef AssistantWidget < handle
                 'RoundFractionalValues','on','Tag','assistant-settings-output-budget');
             statusLabel = uilabel(grid,'Text','','WordWrap','on','Tag','assistant-settings-status');
             statusLabel.Layout.Row = 6; statusLabel.Layout.Column = [1 2];
-            actions = uigridlayout(grid,[1 3],'ColumnWidth',{'fit','1x',95},'Padding',[0 0 0 0]);
+            actions = uigridlayout(grid,[1 3],'RowHeight',{'1x'}, ...
+                'ColumnWidth',{'fit','1x',95},'Padding',[0 0 0 0]);
             actions.Layout.Row = 7; actions.Layout.Column = [1 2];
             testButton = uibutton(actions,'Text','Test Model','Tag','assistant-settings-test', ...
                 'ButtonPushedFcn',@(~,~)testModel());
             connect = uibutton(actions,'Text','Connect to Detective Hub…','Tag','assistant-hub-connect', ...
-                'ButtonPushedFcn',@(~,~)connectHub());
+                'ButtonPushedFcn',@(~,~)secondaryAction());
             connect.Layout.Column = 2;
             applyButton = uibutton(actions,'Text','Apply','Tag','assistant-settings-apply', ...
                 'ButtonPushedFcn',@(~,~)apply());
             applyButton.Layout.Column = 3;
+            picker = uidropdown(grid,'Items',{'—'},'Tag','assistant-settings-chatgpt-model', ...
+                'Visible','off','Tooltip','Models available to the connected ChatGPT account.');
+            picker.Layout.Row = 2; picker.Layout.Column = 2;
             models = obj.Settings.models;
             selected = '';
             hubStatus = [];
+            chatGPTStatus = '';
+            chatGPTSlugs = {};
             provider.ValueChangedFcn = @(~,~)providerChanged();
             model.ValueChangedFcn = @(~,~)showStatus();
+            picker.ValueChangedFcn = @(~,~)showStatus();
             input.ValueChangedFcn = @(~,~)showStatus();
             output.ValueChangedFcn = @(~,~)showStatus();
             providerChanged();
@@ -172,18 +182,31 @@ classdef AssistantWidget < handle
             function providerChanged()
                 rememberModel();
                 selected = provider.Value;
-                hasKey = isfield(models,selected);
+                usingChatGPT = strcmp(selected,'ChatGPT');
+                hasKey = isfield(models,selected) && ~usingChatGPT;
                 usingHub = strcmp(selected,obj.HubProvider);
-                hasModel = hasKey || usingHub;
+                hasModel = hasKey || usingHub || usingChatGPT;
+                hasAccount = hasKey || usingChatGPT;
+                hasOutputBudget = ~usingHub && ~usingChatGPT;
                 modelLabel.Visible = hasModel;
-                model.Visible = hasModel;
+                model.Visible = hasKey || usingHub;
                 model.Editable = hasKey;
-                keyLabel.Visible = hasKey;
-                key.Visible = hasKey;
-                outputLabel.Visible = ~usingHub;
-                output.Visible = ~usingHub;
-                grid.RowHeight = {28,28*hasModel,28*hasKey,28,28*~usingHub,'1x',32};
+                picker.Visible = usingChatGPT;
+                keyLabel.Visible = hasAccount;
+                key.Visible = hasAccount;
+                outputLabel.Visible = hasOutputBudget;
+                output.Visible = hasOutputBudget;
+                grid.RowHeight = {28,28*hasModel,28*hasAccount,28,28*hasOutputBudget,'1x',32};
                 connect.Visible = false;
+                if usingChatGPT
+                    connect.Text = 'Sign out of ChatGPT';
+                    connect.Tag = 'assistant-settings-chatgpt-signout';
+                else
+                    connect.Text = 'Connect to Detective Hub…';
+                    connect.Tag = 'assistant-hub-connect';
+                end
+                keyLabel.Text = 'API key';
+                key.Tooltip = 'Open the MATLAB vault prompt. Saving there takes effect immediately.';
                 model.Value = '';
                 if hasKey
                     model.Value = models.(selected);
@@ -191,12 +214,18 @@ classdef AssistantWidget < handle
                 end
                 if usingHub
                     checkHub();
+                elseif usingChatGPT
+                    keyLabel.Text = 'Account';
+                    key.Tooltip = 'Open the ChatGPT authorization page in your browser.';
+                    checkChatGPT();
                 else
                     showStatus();
                 end
             end
             function rememberModel()
-                if ~isempty(selected) && isfield(models,selected) && obj.validModel(model.Value)
+                if strcmp(selected,'ChatGPT')
+                    if any(strcmp(picker.Value,chatGPTSlugs)), models.ChatGPT = picker.Value; end
+                elseif ~isempty(selected) && isfield(models,selected) && obj.validModel(model.Value)
                     models.(selected) = strtrim(model.Value);
                 end
             end
@@ -206,6 +235,8 @@ classdef AssistantWidget < handle
             function showStatus()
                 if strcmp(selected,obj.HubProvider)
                     statusLabel.Text = hubStatus.message;
+                elseif strcmp(selected,'ChatGPT')
+                    statusLabel.Text = chatGPTStatus;
                 elseif isfield(models,selected) && ~isSecret(obj.secretName(selected))
                     statusLabel.Text = 'Set an API key to test this model.';
                 elseif strcmp(selected,'Simulated')
@@ -214,9 +245,71 @@ classdef AssistantWidget < handle
                     statusLabel.Text = 'Ready to test';
                 end
             end
-            function changeKey()
-                obj.setKey(selected,key,window);
-                if isgraphics(window), showStatus(); end
+            function accountAction()
+                if ~strcmp(selected,'ChatGPT')
+                    obj.setKey(selected,key,window);
+                    if isgraphics(window), showStatus(); end
+                    return;
+                end
+                busy = startCheck('Complete sign-in and authorization in your browser…');
+                if ~isgraphics(window), return; end
+                try
+                    detecdivui.AssistantChatGPT.signIn(@()isgraphics(window));
+                    if isgraphics(window), refreshChatGPT(); end
+                catch err
+                    if isgraphics(window), statusLabel.Text = err.message; end
+                end
+            end
+            function secondaryAction()
+                if strcmp(selected,'ChatGPT'), disconnectChatGPT(); else, connectHub(); end
+            end
+            function disconnectChatGPT()
+                busy = startCheck('Signing out of ChatGPT…');
+                if ~isgraphics(window), return; end
+                try
+                    message = detecdivui.AssistantChatGPT.signOut();
+                    refreshChatGPT();
+                    chatGPTStatus = message;
+                    showStatus();
+                catch err
+                    statusLabel.Text = err.message;
+                end
+            end
+            function checkChatGPT()
+                busy = startCheck('Checking ChatGPT account…');
+                if isgraphics(window), refreshChatGPT(); end
+            end
+            function refreshChatGPT()
+                rememberModel();
+                chatGPTSlugs = {};
+                picker.ItemsData = [];
+                picker.Items = {'—'};
+                key.Text = 'Continue with ChatGPT';
+                connect.Visible = false;
+                try
+                    account = detecdivui.AssistantChatGPT.account();
+                    connect.Visible = account.signedIn;
+                    if account.enabled
+                        key.Text = 'Reconnect ChatGPT…';
+                        [labels,chatGPTSlugs] = detecdivui.AssistantChatGPT.models();
+                        chatGPTStatus = ['Connected as ' account.label '.'];
+                        if isempty(chatGPTSlugs)
+                            chatGPTStatus = [chatGPTStatus ' No selectable models are available.'];
+                        else
+                            picker.Items = labels;
+                            picker.ItemsData = chatGPTSlugs;
+                            if any(strcmp(models.ChatGPT,chatGPTSlugs)), picker.Value = models.ChatGPT; end
+                        end
+                    elseif account.signedIn
+                        key.Text = 'Authorize ChatGPT plan…';
+                        chatGPTStatus = ['Signed in as ' account.label '. Authorize plan usage to select a model.'];
+                    else
+                        chatGPTStatus = 'Sign in and authorize Detective to use your ChatGPT plan.';
+                    end
+                catch err
+                    chatGPTStatus = err.message;
+                end
+                showStatus();
             end
             function checkHub()
                 busy = startCheck('Checking Detective Hub…');
@@ -248,16 +341,22 @@ classdef AssistantWidget < handle
                         statusLabel.Text = 'Test passed. Local simulation answered.';
                         return;
                     end
-                    if strcmp(selected,obj.HubProvider)
+                    chosenModel = strtrim(model.Value);
+                    if strcmp(selected,'ChatGPT')
+                        if ~any(strcmp(picker.Value,chatGPTSlugs)), refreshChatGPT(); end
+                        if ~any(strcmp(picker.Value,chatGPTSlugs)), return; end
+                        chosenModel = picker.Value;
+                    elseif strcmp(selected,obj.HubProvider)
                         refreshHub();
                         if ~hubStatus.ready, showStatus(); return; end
                     else
                         assert(obj.validModel(model.Value),'detecdivui:AssistantModel','Enter a model name.');
                     end
                     answer = obj.remoteChat('Reply with the single word DETECTIVE_OK.', ...
-                        selected,strtrim(model.Value),budget,[]);
+                        selected,chosenModel,budget,[]);
                     if contains(answer,'DETECTIVE_OK','IgnoreCase',true)
                         statusLabel.Text = 'Test passed. Model answered.';
+                        if strcmp(selected,'ChatGPT'), statusLabel.Text = [chatGPTStatus ' ' statusLabel.Text]; end
                     else
                         statusLabel.Text = ['Test failed. ' answer];
                     end
@@ -267,7 +366,7 @@ classdef AssistantWidget < handle
             end
             function finish = startCheck(message)
                 statusLabel.Text = message;
-                controls = {provider,model,key,input,output,testButton,connect,applyButton};
+                controls = {provider,model,picker,key,input,output,testButton,connect,applyButton};
                 for control = controls, control{1}.Enable = 'off'; end
                 finish = onCleanup(@()endCheck(controls));
                 drawnow;
@@ -277,7 +376,11 @@ classdef AssistantWidget < handle
                 for control = controls, control{1}.Enable = 'on'; end
             end
             function apply()
-                if isfield(models,selected)
+                if strcmp(selected,'ChatGPT')
+                    if ~any(strcmp(picker.Value,chatGPTSlugs))
+                        uialert(window,'Connect a ChatGPT account and select one of its models.','Assistant Settings'); return;
+                    end
+                elseif isfield(models,selected)
                     if ~obj.validModel(model.Value)
                         uialert(window,'Enter a model name.','Assistant Settings'); return;
                     end

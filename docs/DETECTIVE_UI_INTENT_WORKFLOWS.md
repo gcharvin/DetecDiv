@@ -12,6 +12,10 @@ The default budgets are 8,192 for input and 256 for output. Detective checks ser
 
 In **Assistant > Settings**, select a **Provider**. OpenAI and Cohere share the **Model** and **API key** fields. **Set API Key** opens the MATLAB vault, which keeps each key under its own provider across restarts. **Apply** saves the selected provider, each provider's model and the budgets as local MATLAB preferences. Cohere uses [Chat V2](https://docs.cohere.com/v2/reference/chat) with the same Detective actions.
 
+Select **ChatGPT** and click **Continue with ChatGPT** to authorize Detective in your browser. The **Model** list comes from the connected account. Select a model, click **Test Model**, and use **Apply** to activate it. Your OpenAI API key and API model have separate settings. Windows protects the ChatGPT session with encryption tied to the current OS user. Other platforms retain the session in memory while MATLAB is open.
+
+ChatGPT plan usage depends on your account and authorization. This provider uses the Responses API in streaming mode and applies Detective's input budget. The plan usage API has no per-request output token cap. [Sign in with ChatGPT](https://developers.openai.com/siwc/quickstart) · [Preview limitations](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
+
 **Qwen (Detective Hub)** uses the configured Hub session and shows the server-managed model and its availability when you select it. **Connect to Detective Hub** opens the shared Hub sign-in dialog when needed. Qwen uses the Hub text endpoint for replies and may propose structured actions for Detective to validate locally. Its generation limit is configured on the Hub.
 
 **Test Model** checks the selected configuration before applying it. For a remote provider, it sends a short text prompt without project data or tools. For the simulated provider, it checks a local response. `detecdivui.assistantTest()` covers provider switching, settings restoration, tool chaining with canned API responses, ROI scoping and dry-run validation.
