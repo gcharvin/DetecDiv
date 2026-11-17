@@ -46,13 +46,31 @@ assert(w.Template == first && isequal(w.RecentPipelines.Paths,savedPaths));
 assert(isequaln(w.Draft.Settings,savedSettings) && isequaln(w.Draft.Overrides,savedOverrides));
 assert(isequal(readBytes(firstFile),firstBytes) && isequal(readBytes(secondFile),secondBytes));
 
-% A fresh viewer reads history without opening templates or probing sources.
+% Switching projects restores each project's own open pipelines and draft.
+other = shallow(); other.io.file = 'Other library project'; other.fov.id = 'Other position';
+v.addProject(other);
+assert(isempty(w.Templates) && isempty(w.Template) && isempty(libraryTree(v).Data));
+v.addProject(project);
+assert(w.Template == first && numel(libraryNodes(libraryTree(v),'open')) == 2);
+assert(isequaln(w.Draft.Settings,savedSettings) && isequaln(w.Draft.Overrides,savedOverrides));
+
+% Recent files are listed only after pressing Open, even if their source is unavailable.
 again = launch(project,false); cleanAgain = onCleanup(@()deleteIfValid(again));
 assert(isempty(again.Pipeline.Templates) && isempty(again.Pipeline.Template));
 assert(isequal(again.Pipeline.RecentPipelines.Paths,savedPaths));
-again.Pipeline.showLibrary(); tree = libraryTree(again);
-assert(isempty(libraryNodes(tree,'open')) && numel(libraryNodes(tree,'recent')) == 3);
-selectRecent(again,firstFile);
+assert(isempty(libraryTree(again).Data));
+openButton = findall(again.widgetFigure('Pipeline'),'Tag','pipeline-library-file');
+openButton.ButtonPushedFcn(openButton,[]);
+dialog = findall(groot,'Tag','pipeline-open-dialog'); assert(isscalar(dialog));
+recent = findall(dialog,'Tag','pipeline-open-recent-table');
+assert(isequal(recent.Data(:,2),cellstr(savedPaths)));
+assert(isscalar(findall(dialog,'Tag','pipeline-open-browse')));
+assert(isempty(libraryTree(again).Data) && isempty(again.Pipeline.Template));
+selectRecent(dialog,missing);
+status = findall(dialog,'Tag','pipeline-open-status');
+assert(isgraphics(dialog) && ~isempty(status.Text) && isempty(again.Pipeline.Template));
+selectRecent(dialog,firstFile);
+assert(~isgraphics(dialog));
 reopened = again.Pipeline.Template;
 assert(isa(reopened,'pipeline') && reopened ~= first);
 assert(strcmp(reopened.nodes(1).name,firstSource.nodes(1).name));
@@ -60,10 +78,8 @@ assert(isempty(again.Pipeline.Draft.Overrides));
 assertNoProjectPipelines(again);
 opened = libraryNodes(libraryTree(again),'open');
 assert(isscalar(opened) && samePath(opened.path,firstFile), ...
-    'Selecting a recent pipeline did not add it to Open.');
-recent = libraryNodes(libraryTree(again),'recent');
-assert(~any(arrayfun(@(n)samePath(n.path,firstFile),recent)), ...
-    'An opened file is duplicated in Recent.');
+    'Selecting a recent pipeline did not add it to the current project.');
+assert(size(libraryTree(again).Data,1)==1);
 
 % Saving a new independent definition makes it available in the same recent
 % store; no project/ROI data or run is created by these file operations.
@@ -92,7 +108,7 @@ if ~isempty(previewPath)
     again.Pipeline.showLibrary(); again.Host.show(); again.Host.focusWidget('Pipeline'); drawnow; pause(.3);
     again.Host.capture(previewPath);
 end
-disp('Pipeline library test passed: separate opened/recent lists, source identity, live draft reuse, persistent reopen, missing-file recovery, workspace discovery and unchanged project/source data.');
+disp('Pipeline library test passed: project-scoped lists, retained drafts, recent chooser, missing-file recovery and unchanged project/source data.');
 
     function template = makeSource(name)
         parent = fullfile(folder,name); mkdir(parent);
@@ -129,10 +145,13 @@ match = find(arrayfun(@(node)isequal(node.template,template),nodes),1);
 selectRow(table,indices(match));
 end
 
-function selectRecent(viewer,path)
-table = libraryTree(viewer); [nodes,indices] = libraryNodes(table,'recent');
-match = find(arrayfun(@(node)samePath(node.path,path),nodes),1);
-selectRow(table,indices(match));
+function selectRecent(dialog,path)
+table = findall(dialog,'Tag','pipeline-open-recent-table');
+row = find(cellfun(@(file)samePath(file,path),table.Data(:,2)),1);
+selectRow(table,row);
+open = findall(dialog,'Tag','pipeline-open-selected');
+assert(strcmp(open.Enable,'on'));
+open.ButtonPushedFcn(open,[]);
 end
 
 function selectRow(table,row)

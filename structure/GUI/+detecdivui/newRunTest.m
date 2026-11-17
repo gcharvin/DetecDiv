@@ -34,10 +34,7 @@ block = blocks(find(arrayfun(@(h)h.UserData == 2,blocks),1)); block.ButtonDownFc
 assert(widget.CompactGraph.Model.selected == 2);
 moduleTab = findall(figure,'Type','uitab','Title','Module');
 assert(isequal(moduleTab.Parent.SelectedTab,moduleTab));
-params = findall(figure,'Tag','pipeline-parameters'); row = find(strcmp(params.UserData,'referenceFrame'));
-params.CellSelectionCallback(params,struct('Indices',[row 1]));
-number = findall(figure,'Tag','pipeline-value-number'); number.Value = 3;
-apply = findall(figure,'Tag','pipeline-apply-param'); apply.ButtonPushedFcn(apply,[]);
+widget.Draft.set('grid_2','referenceFrame',3);
 ctx = widget.context();
 assert(isequal(ctx.sel.fovs,2) && isequal(ctx.sel.rois,2) && isequal(ctx.sel.frames,[1 3 5]));
 assert(isequal(ctx.run.selectedNodes,{'grid_2'}) && strcmp(ctx.run.runPolicy,'restart'));

@@ -95,6 +95,25 @@ classdef ProjectRuns
             parts = split(replace(string(path),"\","/"),"/");
             yes = any(ismember(parts,["pipeline_snapshot","pipeline_template_snapshot"]));
         end
+        function runs = newestFirst(runs)
+            if numel(runs) < 2, return; end
+            dates = NaT(size(runs));
+            for k = 1:numel(runs)
+                stamp = detecdivui.ProjectRuns.historyDate(runs(k));
+                if isempty(stamp), continue; end
+                try
+                    dates(k) = datetime(stamp,'Locale','en_US');
+                catch
+                    % Keep undated or unreadable legacy records after dated runs.
+                end
+            end
+            [~,order] = sort(dates,'descend','MissingPlacement','last');
+            runs = runs(order);
+        end
+        function stamp = historyDate(run)
+            stamp = run.createdAt;
+            if isempty(stamp), stamp = run.updatedAt; end
+        end
         function run = latestSnapshot(runs)
             run = []; latest = NaT;
             for k = numel(runs):-1:1

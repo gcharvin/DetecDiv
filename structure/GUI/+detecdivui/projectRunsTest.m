@@ -14,10 +14,12 @@ source.nodes = node; source.nodes.name = 'Current template label';
 pipelineSave(source,'Artifacts',false);
 a.templatePath = source.path; a.pipelineRef.path = source.path;
 pipelineRunSave(a);
-older = makeRun('measure_worker','Measurements',node);
+workerRun = makeRun('measure_worker','Measurements',node);
+workerRun.createdAt = '';
+workerRun.updatedAt = '2026-11-07 10:00:00';
 node.id = 'segment'; node.name = 'Segment Cells'; node.type = 'classifier'; node.pkg = 'cellposesam';
 node.func = 'cellposesam.classify'; node.params = struct('pkg','cellposesam','outputType','segmentation');
-b = makeRun('segment_1','Segmentation',node); p.processing.pipelineRun = [a b older];
+b = makeRun('segment_1','Segmentation',node); p.processing.pipelineRun = [a b workerRun];
 orphan = makeRun('unindexed_1','Segmentation',node); %#ok<NASGU>
 p.runProfiles.dataloading.dataLoader = struct('path','Z:\missing-raw');
 v = detecdiv_ui(p,'Visible','off','DiscoverWorkspace',false,'LayoutFile','','AutoSaveLayout',false,'RecentProjectsFile','','RecentPipelinesFile','');
@@ -42,10 +44,12 @@ assert(strcmp(picker.Value,b.runId) && isempty(w.CompactGraph.OnToggle));
 select(library,'Measurements');
 assert(strcmp(picker.Value,'draft') && strcmp(w.Template.path,source.path));
 assert(strcmp(w.CompactGraph.Model.nodes.name,'Current template label') && ~isempty(w.CompactGraph.OnToggle));
-assert(isequal(history.Data(:,1),{'measure_1';'measure_worker'}));
-assert(strcmp(history.Data{1,2},a.updatedAt) && strcmp(history.Data{1,3},'done'));
+assert(isequal(history.Data(:,1),{'measure_worker';'measure_1'}));
+assert(isequal(history.Data(:,2),{workerRun.updatedAt;a.createdAt}));
 select(history,'measure_1');
 assert(strcmp(picker.Value,a.runId) && strcmp(w.CompactGraph.Model.nodes.name,'Measure Signals'));
+w.widgetEvent('follow');
+assert(isequal(history.Selection,2));
 header = findall(fig,'Tag','pipeline-view-name');
 assert(contains(header.Text,a.runId) && contains(header.Text,'Measurements'));
 runTab = findall(fig,'Type','uitab','Title','Run');
@@ -69,7 +73,7 @@ w.refreshProjectRuns();
 assert(isequal(p.processing.pipelineRun(1),a) && isequaln(a.ctx,original));
 select(library,'Measurements');
 a.status = 'running'; w.widgetEvent('follow');
-assert(strcmp(history.Data{1,3},'running'),'Draft browsing stopped linked run status updates.');
+assert(strcmp(history.Data{2,3},'running'),'Draft browsing stopped linked run status updates.');
 a.status = 'done'; w.widgetEvent('follow');
 other = shallow(); other.io.file = 'Different project'; v.addProject(other);
 assert(isempty(history.Data) && strcmp(historyPanel.Visible,'off') && strcmp(picker.Value,'draft'));
@@ -95,7 +99,8 @@ disp('Project runs test passed: project and FOV/ROI links, filtered history, sna
     function run = makeRun(id,templateId,node)
         run = pipelineRun(); run.runId = id; run.templateId = templateId;
         run.templatePath = 'Z:\deleted-worker-template'; run.pipelineRef.id = templateId;
-        run.path = fullfile(folder,p.io.file,'pipeline',id); run.status = 'done'; run.updatedAt = '2026-11-17 10:14:00';
+        run.path = fullfile(folder,p.io.file,'pipeline',id); run.status = 'done';
+        run.createdAt = '05-Nov-2026 10:14:00';
         run.ctx.pipelineSpec = struct('name',templateId,'nodes',node,'edges',struct([]),'branches',struct([]));
         run.ctx.run = struct('runId',id,'eventLogPath','Z:\old-events','selectedNodes',{{node.id}}, ...
             'nodeParams',struct('id',node.id,'params',struct('outputName','effective')));

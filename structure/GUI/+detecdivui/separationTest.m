@@ -31,7 +31,7 @@ template.nodes = struct('id','manual_1','name','Define ROIs','type','roiManual',
 original = template.nodes;
 widget = viewer.Pipeline; widget.addTemplate(template); widget.newRun();
 assert(isequal(widget.SettingsFigure,viewer.widgetFigure('Pipeline')));
-assert(isscalar(findall(widget.SettingsFigure,'Tag','pipeline-parameters')));
+assert(isscalar(findall(widget.SettingsFigure,'Tag','pipeline-static-table')));
 control = widget.Setup.Controls.runId; control.Value = 'manual_run'; control.ValueChangedFcn(control,[]);
 widget.defineROIs(); viewer.ROIs.addRectangle([10 11 4 4]);
 viewer.closeROITool(); widget.defineROIs();

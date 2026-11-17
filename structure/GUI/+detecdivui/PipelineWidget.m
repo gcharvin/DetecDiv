@@ -31,18 +31,8 @@ classdef PipelineWidget < handle
         Target
         Scope
         Steps
-        Params
         SelectedStep = 0
         ModuleLabel
-        ParamKeys = {}
-        ParamSpecs
-        SelectedParam = 0
-        ValueText
-        ValueNumber
-        ValueLogical
-        ValueChoice
-        ApplyParam
-        ResetParam
         Checks
         Runs
         RunObjects = []
@@ -79,6 +69,9 @@ classdef PipelineWidget < handle
         CompactRuns
         UseRunPipeline
         RunsProject = []
+        LibraryProject = []
+        ProjectLibraries = struct('project',{},'templates',{},'active',{})
+        OpenDialog = []
         RunTemplates = struct('project',{},'run',{},'template',{},'signature',{})
         LibraryTab
         LibraryTable
@@ -109,9 +102,7 @@ classdef PipelineWidget < handle
         SelectedBinding = 0
         ParameterViews
         BindingsTab
-        RunParametersTab
-        StaticButton
-        StaticDialog = []
+        StaticParams
         ModulePicker = []
     end
     methods
@@ -133,7 +124,7 @@ classdef PipelineWidget < handle
             obj.HistoryPanel = uipanel(left,'Title','Runs','Tag','pipeline-history-panel','Visible','off');
             history = uigridlayout(obj.HistoryPanel,[1 1],'Padding',[0 0 0 0]);
             obj.HistoryTable = uitable(history,'Data',cell(0,3),'RowName',{}, ...
-                'ColumnName',{'Run','Updated','Outcome'},'ColumnWidth',{'auto',112,72}, ...
+                'ColumnName',{'Run','Date','Outcome'},'ColumnWidth',{'auto',112,72}, ...
                 'SelectionType','row','Multiselect','off', ...
                 'Tag','pipeline-history','CellSelectionCallback',@(~,event)obj.selectHistory(event));
             header = uigridlayout(right,[1 2],'Padding',[0 0 0 0],'ColumnSpacing',4);
@@ -201,15 +192,15 @@ classdef PipelineWidget < handle
             obj.Graph.OnToggle = detecdivui.Callback(obj,'widgetEvent','toggle');
             obj.Steps = uitable(legacy,'Data',cell(0,3),'Tag','pipeline-steps', ...
                 'CellSelectionCallback',@(~,event)obj.selectStep(event));
-            moduleActions = uigridlayout(stepsGrid,[1 2],'Padding',[0 0 0 0], ...
-                'ColumnWidth',{'1x',75});
-            obj.ModuleLabel = uilabel(moduleActions,'Text','—','Interpreter','none','Tag','pipeline-selected-module');
-            obj.StaticButton = uibutton(moduleActions,'Text','Static...' ,'Enable','off', ...
-                'Tag','pipeline-static-parameters','ButtonPushedFcn',@(~,~)obj.openStaticParameters());
+            obj.ModuleLabel = uilabel(stepsGrid,'Text','—','Interpreter','none','Tag','pipeline-selected-module');
             obj.ParameterViews = uitabgroup(stepsGrid,'Tag','pipeline-parameter-views');
             obj.ParameterViews.Layout.Row = 2;
             obj.BindingsTab = uitab(obj.ParameterViews,'Title','Parameter Bindings','Tag','pipeline-bindings-tab');
-            obj.RunParametersTab = uitab(obj.ParameterViews,'Title','Run Parameters','Tag','pipeline-run-parameters-tab');
+            staticTab = uitab(obj.ParameterViews,'Title','Static Parameters','Tag','pipeline-static-parameters-tab');
+            staticGrid = uigridlayout(staticTab,[1 1],'Padding',[4 4 4 4]);
+            obj.StaticParams = uitable(staticGrid,'Data',cell(0,2),'RowName',{}, ...
+                'ColumnName',{'Parameter','Value'},'ColumnWidth',{'auto','auto'}, ...
+                'Tag','pipeline-static-table','Tooltip','Double-click a value to edit the pipeline draft.');
             bindings = uigridlayout(obj.BindingsTab,[2 1]); bindings.Padding = [4 4 4 4];
             bindings.RowHeight = {'1x',28};
             obj.BindingTable = uitable(bindings,'Data',cell(0,4),'RowName',{}, ...
@@ -223,30 +214,6 @@ classdef PipelineWidget < handle
                 'ButtonPushedFcn',@(~,~)obj.applyBinding());
             obj.BindingReset = uibutton(bindingEdit,'Text','Reset','Enable','off','Tag','pipeline-binding-reset', ...
                 'ButtonPushedFcn',@(~,~)obj.resetBinding());
-            runParams = uigridlayout(obj.RunParametersTab,[2 1]); runParams.Padding = [4 4 4 4];
-            runParams.RowHeight = {'1x',28};
-            obj.Params = uitable(runParams,'Data',cell(0,3),'RowName',{}, ...
-                'ColumnName',{'Parameter','Value','Scope'},'ColumnWidth',{'auto','auto',65}, ...
-                'Tag','pipeline-parameters','Tooltip','Select a run parameter to edit; * marks a run override', ...
-                'CellSelectionCallback',@(~,event)obj.selectParam(event));
-            edit = uigridlayout(runParams,[1 3]); edit.Padding = [0 0 0 0];
-            edit.ColumnWidth = {'1x',48,48};
-            input = uigridlayout(edit,[1 1]); input.Padding = [0 0 0 0];
-            obj.ValueText = uieditfield(input,'text','Enable','off','Tag','pipeline-value-text', ...
-                'Placeholder','Select a run parameter');
-            obj.ValueNumber = uieditfield(input,'numeric','Visible','off','Tag','pipeline-value-number');
-            obj.ValueLogical = uicheckbox(input,'Text','','Visible','off','Tag','pipeline-value-logical');
-            obj.ValueChoice = uidropdown(input,'Items',{'—'},'Visible','off','Tag','pipeline-value-choice');
-            for item = {obj.ValueText,obj.ValueNumber,obj.ValueLogical,obj.ValueChoice}
-                control = item{1}; control.Layout.Row = 1; control.Layout.Column = 1;
-            end
-            input.RowHeight = {'1x'}; input.ColumnWidth = {'1x'};
-            obj.ApplyParam = uibutton(edit,'Text','Apply','Enable','off','Tag','pipeline-apply-param', ...
-                'Tooltip','Apply this value to the run draft without changing the template', ...
-                'ButtonPushedFcn',@(~,~)obj.applyParameter());
-            obj.ResetParam = uibutton(edit,'Text','Reset','Enable','off','Tag','pipeline-reset-param', ...
-                'Tooltip','Use the template value for this run parameter', ...
-                'ButtonPushedFcn',@(~,~)obj.resetParameter());
             obj.ChecksTab = uitab(obj.Tabs,'Title','Checks');
             checksGrid = uigridlayout(obj.ChecksTab,[2 1],'Padding',[4 4 4 4]);
             checksGrid.RowHeight = {'1x',28};
@@ -433,11 +400,11 @@ classdef PipelineWidget < handle
         end
         function delete(obj)
             if ~isempty(obj.Monitor) && isvalid(obj.Monitor), delete(obj.Monitor); end
-            if ~isempty(obj.StaticDialog) && isvalid(obj.StaticDialog), delete(obj.StaticDialog); end
             if ~isempty(obj.Planner) && isvalid(obj.Planner), delete(obj.Planner); end
             if isgraphics(obj.PlanHistoryFigure), delete(obj.PlanHistoryFigure); end
             if ~isempty(obj.FollowTimer) && isvalid(obj.FollowTimer), stop(obj.FollowTimer); delete(obj.FollowTimer); end
             if isgraphics(obj.ModulePicker), delete(obj.ModulePicker); end
+            if isgraphics(obj.OpenDialog), delete(obj.OpenDialog); end
         end
         function rebindCallbacks(obj)
             obj.repairCompactViews();
@@ -473,7 +440,6 @@ classdef PipelineWidget < handle
                     node = obj.CompactGraph.Model.nodes(varargin{1});
                     obj.chooseModule(node.id);
                 case 'addModule', obj.chooseModule();
-                case 'static', obj.openStaticParameters(varargin{:});
                 otherwise, error('detecdivui:WidgetEvent','Unknown pipeline widget event.');
             end
         end
@@ -481,7 +447,9 @@ classdef PipelineWidget < handle
             changedProject = ~isequal(obj.RunsProject,session.Project);
             obj.Session = session;
             project = session.Project;
-            if changedProject && ~isempty(project)
+            changedLibrary = ~isequal(obj.LibraryProject,project);
+            if changedLibrary, obj.switchLibrary(project); end
+            if changedProject && ~isempty(project) && isempty(obj.Template)
                 runs = detecdivui.ProjectRuns.cached(project);
                 [~,configuredId] = detecdivui.ProjectRuns.configuredPipeline(project);
                 history = arrayfun(@detecdivui.ProjectRuns.pipelineName,runs,'UniformOutput',false);
@@ -489,6 +457,7 @@ classdef PipelineWidget < handle
                     obj.activateProjectWorkflow(project);
                 end
             end
+            if changedLibrary, obj.refresh(); end
             obj.Draft.select(project,obj.Template);
             obj.loadSettings();
             obj.NewRun.Enable = obj.onOff(~isempty(project) && ~isempty(obj.Template));
@@ -588,7 +557,9 @@ classdef PipelineWidget < handle
                             detecdivui.RecentPipelines.samePath(candidate.path,path)
                         obj.addTemplate(candidate); obj.selectDraft();
                         obj.setStatus('Pipeline selected');
-                        obj.rememberPipeline(path); template = candidate; return;
+                        obj.rememberPipeline(path); template = candidate;
+                        detecdivui.Callback.call(obj.OnTemplateOpened,template);
+                        return;
                     end
                 end
                 template = obj.openTemplate(path);
@@ -601,9 +572,7 @@ classdef PipelineWidget < handle
             if isempty(selection), return; end
             data = obj.LibraryRows{selection(1)};
             if ~isstruct(data) || ~isfield(data,'kind'), return; end
-            if strcmp(data.kind,'recent')
-                template = obj.openRecent(data.path);
-            elseif strcmp(data.kind,'linked')
+            if strcmp(data.kind,'linked')
                 template = obj.openLinkedPipeline(data.link);
             elseif strcmp(data.kind,'run')
                 obj.selectProjectRun(data.run.runId,data.project);
@@ -667,33 +636,6 @@ classdef PipelineWidget < handle
                 obj.setStatus(err.message);
             end
         end
-        function dialog = openStaticParameters(obj,nodeId)
-            dialog = [];
-            if nargin < 2, nodeId = ''; end
-            if ~isempty(obj.selectedRun()) && isempty(obj.useRunPipeline()), return; end
-            if isempty(obj.Template), return; end
-            index = obj.SelectedStep;
-            if ~isempty(nodeId), index = find(strcmp({obj.Template.nodes.id},nodeId),1); end
-            if isempty(index) || index < 1, return; end
-            node = obj.Template.nodes(index);
-            [~,keys] = detecdivui.PipelineBindings.describe(node,obj.Template.nodes);
-            token = obj.parameterToken(node.id);
-            if ~isempty(obj.StaticDialog) && isvalid(obj.StaticDialog), delete(obj.StaticDialog); end
-            dialog = detecdivui.StaticParameterDialog(node,keys, ...
-                detecdivui.Callback(obj,'applyStaticParameters',token));
-            obj.StaticDialog = dialog;
-        end
-        function applyStaticParameters(obj,token,nodeId,params)
-            obj.assertParameterToken(token,nodeId);
-            index = find(strcmp({obj.Template.nodes.id},nodeId),1);
-            [~,keys] = detecdivui.PipelineBindings.describe(obj.Template.nodes(index),obj.Template.nodes);
-            changed = struct();
-            for k = 1:numel(keys)
-                key = keys{k};
-                if ~isequaln(params.(key),obj.Template.nodes(index).params.(key)), changed.(key) = params.(key); end
-            end
-            if ~isempty(fieldnames(changed)), obj.modifyDefinition(nodeId,changed); end
-        end
         function template = useRunPipeline(obj)
             template = [];
             run = obj.selectedRun(); if isempty(run), return; end
@@ -740,6 +682,7 @@ classdef PipelineWidget < handle
             obj.refresh();
         end
         function importWorkspace(obj,entries)
+            if ~isempty(obj.LibraryProject), return; end
             active = obj.Template;
             for k = find(strcmp({entries.kind},'pipeline'))
                 entry = entries(k).object;
@@ -752,11 +695,7 @@ classdef PipelineWidget < handle
         function template = openTemplate(obj,path)
             template = [];
             try
-                if nargin < 2
-                    [file,folder] = uigetfile('*.json','Open Pipeline');
-                    if isequal(file,0), return; end
-                    path = fullfile(folder,file);
-                end
+                if nargin < 2, obj.showOpenDialog(); return; end
                 path = detecdivui.RecentPipelines.normalizePath(path);
                 for k = 1:numel(obj.Templates)
                     if isvalid(obj.Templates{k}) && ~isempty(obj.Templates{k}.path) && ...
@@ -794,11 +733,11 @@ classdef PipelineWidget < handle
                 if isempty(index), index = 1; end
                 obj.Selector.Value = index; obj.Template = obj.Templates{index};
             end
-            obj.Steps.Data = cell(0,3); obj.Params.Data = cell(0,3);
+            obj.Steps.Data = cell(0,3);
             obj.BindingTable.Data = cell(0,4); obj.BindingRows = struct([]); obj.SelectedBinding = 0;
-            obj.StaticButton.Enable = 'off'; obj.BindingChoice.Enable = 'off'; obj.BindingScope.Enable = 'off';
+            obj.clearStaticParameters(); obj.BindingChoice.Enable = 'off'; obj.BindingScope.Enable = 'off';
             obj.BindingApply.Enable = 'off'; obj.BindingReset.Enable = 'off';
-            obj.SelectedStep = 0; obj.clearParamEditor();
+            obj.SelectedStep = 0;
             obj.ModuleLabel.Text = '—'; obj.ModuleLabel.Tooltip = '';
             project = []; if ~isempty(obj.Session), project = obj.Session.Project; end
             obj.Draft.select(project,obj.Template);
@@ -1016,6 +955,12 @@ classdef PipelineWidget < handle
         end
         function forgetProject(obj,project)
             obj.Draft.forgetProject(project);
+            obj.ProjectLibraries(arrayfun(@(item)isequal(item.project,project),obj.ProjectLibraries)) = [];
+            if isequal(obj.LibraryProject,project)
+                obj.Templates = {};
+                obj.Template = [];
+                if isgraphics(obj.OpenDialog), delete(obj.OpenDialog); end
+            end
             obj.RunTemplates = obj.RunTemplates(~arrayfun(@(item)isequal(item.project,project),obj.RunTemplates));
             if isequal(obj.ProposalProject,project), obj.cancelProposal(); end
             obj.PlanHistory = obj.PlanHistory(~arrayfun(@(item)isequal(item.project,project),obj.PlanHistory));
@@ -1023,6 +968,12 @@ classdef PipelineWidget < handle
         end
         function rebindProject(obj,oldProject,newProject)
             obj.Draft.rebindProject(oldProject,newProject);
+            if isequal(obj.LibraryProject,oldProject), obj.LibraryProject = newProject; end
+            for k = 1:numel(obj.ProjectLibraries)
+                if isequal(obj.ProjectLibraries(k).project,oldProject)
+                    obj.ProjectLibraries(k).project = newProject;
+                end
+            end
             obj.RunTemplates = obj.RunTemplates(~arrayfun(@(item)isequal(item.project,oldProject),obj.RunTemplates));
             for k = 1:numel(obj.PlanHistory)
                 if isequal(obj.PlanHistory(k).project,oldProject), obj.PlanHistory(k).project = newProject; end
@@ -1216,6 +1167,87 @@ classdef PipelineWidget < handle
         end
     end
     methods (Access = private)
+        function switchLibrary(obj,project)
+            if isgraphics(obj.OpenDialog), delete(obj.OpenDialog); end
+            previous = find(arrayfun(@(item)isequal(item.project,obj.LibraryProject),obj.ProjectLibraries),1);
+            if ~isempty(obj.Templates) || ~isempty(previous)
+                if isempty(previous), previous = numel(obj.ProjectLibraries)+1; end
+                obj.ProjectLibraries(previous) = struct('project',obj.LibraryProject, ...
+                    'templates',{obj.Templates},'active',obj.Template);
+            end
+            obj.LibraryProject = project;
+            obj.Templates = {};
+            obj.Template = [];
+            active = find(arrayfun(@(item)isequal(item.project,project),obj.ProjectLibraries),1);
+            if ~isempty(active)
+                obj.Templates = obj.ProjectLibraries(active).templates;
+                obj.Template = obj.ProjectLibraries(active).active;
+            end
+            obj.DefinitionContext = obj.DefinitionContext+1;
+        end
+        function showOpenDialog(obj)
+            if isgraphics(obj.OpenDialog), figure(obj.OpenDialog); return; end
+            if ~isempty(obj.RecentPipelines.File), obj.RecentPipelines.reload(); end
+            obj.OpenDialog = uifigure('Name','Open Pipeline','Tag','pipeline-open-dialog', ...
+                'Position',[320 230 720 400],'WindowStyle','modal','Visible','off');
+            grid = uigridlayout(obj.OpenDialog,[4 1],'RowHeight',{22,'1x',24,30});
+            uilabel(grid,'Text','Recent Pipelines','FontWeight','bold');
+            table = uitable(grid,'Tag','pipeline-open-recent-table','RowName',{}, ...
+                'ColumnName',{'Pipeline','File'},'ColumnWidth',{190,'auto'}, ...
+                'SelectionType','row','Multiselect','off');
+            status = uilabel(grid,'Text','','Interpreter','none','Tag','pipeline-open-status');
+            actions = uigridlayout(grid,[1 4],'Padding',[0 0 0 0], ...
+                'ColumnWidth',{'1x',144,72,92});
+            browse = uibutton(actions,'Text','Browse Files...','Tag','pipeline-open-browse', ...
+                'ButtonPushedFcn',@(~,~)obj.openFromDialog(table,status,true));
+            browse.Layout.Column = 2;
+            cancel = uibutton(actions,'Text','Cancel','ButtonPushedFcn',@(~,~)delete(obj.OpenDialog));
+            cancel.Layout.Column = 3;
+            open = uibutton(actions,'Text','Open','Tag','pipeline-open-selected', ...
+                'ButtonPushedFcn',@(~,~)obj.openFromDialog(table,status,false));
+            open.Layout.Column = 4;
+            table.CellSelectionCallback = @(~,event)set(open,'Enable',obj.onOff(~isempty(event.Indices)));
+            menu = uicontextmenu(obj.OpenDialog);
+            uimenu(menu,'Text','Clear Recent Pipelines','Tag','pipeline-clear-recent', ...
+                'MenuSelectedFcn',@(~,~)obj.clearOpenHistory(table,open,status));
+            table.ContextMenu = menu;
+            obj.fillOpenHistory(table,open,status);
+            obj.OpenDialog.Visible = 'on';
+        end
+        function fillOpenHistory(obj,table,open,status)
+            paths = obj.RecentPipelines.Paths;
+            names = arrayfun(@(path)obj.pipelineFileLabel(path),paths,'UniformOutput',false);
+            table.Data = [reshape(names,[],1),cellstr(paths)];
+            table.Selection = [];
+            open.Enable = 'off';
+            status.Text = obj.RecentPipelines.LastError;
+            if isempty(paths) && isempty(status.Text)
+                status.Text = 'No recent pipelines. Use Browse Files to open one.';
+            end
+            status.Tooltip = status.Text;
+        end
+        function clearOpenHistory(obj,table,open,status)
+            obj.clearRecentPipelines();
+            obj.fillOpenHistory(table,open,status);
+        end
+        function openFromDialog(obj,table,status,browse)
+            if browse
+                [file,folder] = uigetfile('*.json','Open Pipeline');
+                if isequal(file,0) || ~isgraphics(table), return; end
+                template = obj.openTemplate(fullfile(folder,file));
+            else
+                row = table.Selection;
+                if isempty(row), return; end
+                template = obj.openRecent(table.Data{row(1),2});
+            end
+            if ~isgraphics(status), return; end
+            if isempty(template)
+                status.Text = obj.Status.Text;
+                status.Tooltip = status.Text;
+            else
+                delete(obj.OpenDialog);
+            end
+        end
         function createLibrary(obj)
             if isgraphics(obj.LibraryTable), return; end
             grid = uigridlayout(obj.LibraryPanel,[2 1]); grid.Padding = [0 0 0 0];
@@ -1225,7 +1257,7 @@ classdef PipelineWidget < handle
             uibutton(buttons,'Text','New...','Tag','pipeline-library-new', ...
                 'Tooltip','Create an independent pipeline','ButtonPushedFcn',@(~,~)obj.newTemplate());
             obj.LibraryOpen = uibutton(buttons,'Text','Open...','Tag','pipeline-library-file', ...
-                'Tooltip','Open a pipeline JSON file','ButtonPushedFcn',@(~,~)obj.openTemplate());
+                'Tooltip','Open a recent pipeline or browse for a file','ButtonPushedFcn',@(~,~)obj.openTemplate());
             obj.LibraryTable = uitable(grid,'Tag','pipeline-library','RowName',{}, ...
                 'ColumnName',{'Pipeline','Source'},'ColumnWidth',{'auto',95}, ...
                 'SelectionType','row','Multiselect','off', ...
@@ -1233,8 +1265,6 @@ classdef PipelineWidget < handle
             menu = uicontextmenu(ancestor(grid,'figure'),'Tag','pipeline-recent-menu');
             obj.LibraryCopy = uimenu(menu,'Text','Copy Pipeline Path','Enable','off','Tag','pipeline-library-copy', ...
                 'MenuSelectedFcn',{@detecdivui.Callback.event,detecdivui.Callback(obj,'widgetEvent','libraryCopy')});
-            uimenu(menu,'Text','Clear Recent Pipelines','Tag','pipeline-clear-recent', ...
-                'MenuSelectedFcn',{@detecdivui.Callback.event,detecdivui.Callback(obj,'widgetEvent','libraryClear')});
             obj.LibraryTable.ContextMenu = menu;
         end
         function refreshLibrary(obj)
@@ -1252,6 +1282,7 @@ classdef PipelineWidget < handle
                 if any(arrayfun(@(item)detecdivui.ProjectRuns.coversSelection(item,obj.Session),link.runs))
                     source = 'Current view';
                 end
+                link.runs = detecdivui.ProjectRuns.newestFirst(link.runs);
                 rows{end+1} = struct('kind','linked','link',link,'path',path); %#ok<AGROW>
                 data(end+1,:) = {link.name,source}; %#ok<AGROW>
                 if (~isempty(run) && strcmp(detecdivui.ProjectRuns.pipelineName(run),link.name)) || ...
@@ -1271,12 +1302,6 @@ classdef PipelineWidget < handle
                 end
                 data(end+1,:) = {label,'Open'}; %#ok<AGROW>
                 if isempty(run) && isequal(item,obj.Template), chosen = numel(rows); end
-            end
-            for path = reshape(obj.RecentPipelines.Paths,1,[])
-                if any(cellfun(@(item)~isempty(item.path) && ...
-                        detecdivui.RecentPipelines.samePath(item.path,path),rows)), continue; end
-                rows{end+1} = struct('kind','recent','path',char(path)); %#ok<AGROW>
-                data(end+1,:) = {obj.pipelineFileLabel(path),'Recent'}; %#ok<AGROW>
             end
             obj.LibraryRows = rows; obj.LibraryTable.UserData = rows;
             if ~isequal(obj.LibraryTable.Data,data), obj.LibraryTable.Data = data; end
@@ -1308,8 +1333,7 @@ classdef PipelineWidget < handle
             obj.HistoryRows = runs;
             data = cell(numel(runs),3);
             for k = 1:numel(runs)
-                date = runs(k).updatedAt;
-                if isempty(date), date = runs(k).createdAt; end
+                date = detecdivui.ProjectRuns.historyDate(runs(k));
                 data(k,:) = {runs(k).runId,date,obj.outcome(runs(k))};
             end
             if ~isequal(obj.HistoryTable.Data,data), obj.HistoryTable.Data = data; end
@@ -1605,8 +1629,7 @@ classdef PipelineWidget < handle
             nodes = obj.Draft.effectiveNodes(); node = nodes(index);
             obj.ModuleLabel.Text = sprintf('%s · %s',node.id,obj.field(node,'pkg',node.type));
             obj.ModuleLabel.Tooltip = obj.ModuleLabel.Text;
-            params = obj.field(node,'params',struct());
-            [obj.BindingRows,staticKeys] = detecdivui.PipelineBindings.describe(node,nodes);
+            obj.BindingRows = detecdivui.PipelineBindings.describe(node,nodes);
             bindings = cell(numel(obj.BindingRows),4);
             for k = 1:numel(obj.BindingRows)
                 row = obj.BindingRows(k); scope = 'Pipeline';
@@ -1616,34 +1639,9 @@ classdef PipelineWidget < handle
             obj.BindingTable.Data = bindings; obj.BindingTable.UserData = obj.BindingRows;
             obj.SelectedBinding = 0; obj.BindingChoice.Enable = 'off'; obj.BindingScope.Enable = 'off';
             obj.BindingApply.Enable = 'off'; obj.BindingReset.Enable = 'off';
-            obj.StaticButton.Enable = obj.onOff(~isempty(staticKeys));
-            bindingKeys = {}; if ~isempty(obj.BindingRows), bindingKeys = {obj.BindingRows.param}; end
-            data = cell(0,3);
-            obj.ParamKeys = {}; obj.ParamSpecs = struct([]); obj.clearParamEditor();
-            if isstruct(params) && isscalar(params)
-                spec = classifierBinding.parameterSpecFromDefaults(params);
-                keep = arrayfun(@(s)~ismember(s.param,bindingKeys) && ...
-                    (~ismember(s.param,staticKeys) || obj.Draft.has(node.id,s.param)) && ...
-                    strcmp(pipelineParamScope(node,s.param),'run'),spec);
-                spec = spec(keep);
-                keys = {spec.param}; obj.ParamKeys = keys; obj.ParamSpecs = spec;
-                for k = 1:numel(keys)
-                    value = params.(keys{k});
-                    if strcmp(detecdivui.RunDraft.valueKind(value),'choice')
-                        text = char(string(value{end}));
-                    elseif ischar(value) || (isstring(value) && isscalar(value))
-                        text = char(string(value));
-                    elseif (isnumeric(value) || islogical(value)) && numel(value) <= 12
-                        text = mat2str(value);
-                    else
-                        text = sprintf('%s %s',mat2str(size(value)),class(value));
-                    end
-                    scope = pipelineParamScope(node,keys{k});
-                    if obj.Draft.has(node.id,keys{k}), scope = sprintf('%s *',scope); end
-                    data(end+1,:) = {spec(k).label,text,scope}; %#ok<AGROW>
-                end
-            end
-            obj.Params.Data = data; obj.Params.UserData = obj.ParamKeys;
+            definition = obj.Template.nodes(index);
+            [~,definitionKeys] = detecdivui.PipelineBindings.describe(definition,obj.Template.nodes);
+            obj.showStaticParameters(definition,definitionKeys);
             obj.updateGraph();
         end
         function loadSettings(obj)
@@ -1724,37 +1722,6 @@ classdef PipelineWidget < handle
                 end
             end
         end
-        function selectParam(obj,event)
-            if isempty(event.Indices), return; end
-            obj.ParameterViews.SelectedTab = obj.RunParametersTab;
-            row = event.Indices(1,1);
-            if row < 1 || row > numel(obj.ParamKeys), return; end
-            obj.clearParamEditor(); obj.SelectedParam = row;
-            nodes = obj.Draft.effectiveNodes(); node = nodes(obj.SelectedStep);
-            key = obj.ParamKeys{row}; value = node.params.(key);
-            kind = detecdivui.RunDraft.valueKind(value);
-            editable = strcmp(pipelineParamScope(node,key),'run') && ~strcmp(kind,'complex');
-            obj.ValueText.Visible = 'off';
-            switch kind
-                case 'number'
-                    control = obj.ValueNumber; control.Value = double(value);
-                case 'logical'
-                    control = obj.ValueLogical; control.Value = value;
-                case 'choice'
-                    control = obj.ValueChoice;
-                    control.Items = unique(cellstr(string(value(1:end-1))),'stable');
-                    control.Value = char(string(value{end}));
-                otherwise
-                    control = obj.ValueText;
-                    if strcmp(kind,'text'), control.Value = char(value); else, control.Value = ''; end
-            end
-            control.Visible = 'on'; control.Enable = obj.onOff(editable);
-            control.Tooltip = obj.ParamSpecs(row).tip;
-            if isempty(control.Tooltip), control.Tooltip = key; end
-            obj.ApplyParam.Enable = obj.onOff(editable);
-            obj.ResetParam.Enable = obj.onOff(obj.Draft.has(node.id,key));
-            if ~editable, obj.setStatus('Use Edit Module for this parameter'); end
-        end
         function selectBinding(obj,event)
             if isempty(event.Indices), return; end
             index = event.Indices(1,1);
@@ -1825,6 +1792,66 @@ classdef PipelineWidget < handle
             node = obj.Template.nodes(obj.SelectedStep); row = obj.BindingRows(obj.SelectedBinding);
             obj.Draft.reset(node.id,row.param); obj.invalidate(); obj.showParams(obj.SelectedStep);
         end
+        function clearStaticParameters(obj)
+            obj.StaticParams.CellEditCallback = [];
+            obj.StaticParams.ColumnEditable = [false false];
+            obj.StaticParams.Data = cell(0,2);
+            obj.StaticParams.UserData = {};
+        end
+        function showStaticParameters(obj,node,keys)
+            obj.clearStaticParameters();
+            if isempty(keys), return; end
+            spec = classifierBinding.parameterSpecFromDefaults(node.params);
+            data = cell(numel(keys),2);
+            for row = 1:numel(keys)
+                key = keys{row};
+                at = find(strcmp({spec.param},key),1);
+                label = key;
+                if ~isempty(at), label = spec(at).label; end
+                value = node.params.(key);
+                kind = detecdivui.RunDraft.valueKind(value);
+                if strcmp(kind,'choice')
+                    display = char(string(value{end}));
+                elseif strcmp(kind,'logical')
+                    display = char(string(value));
+                elseif strcmp(kind,'number') || obj.isStaticNumericArray(value)
+                    display = jsonencode(value);
+                else
+                    display = detecdivui.PipelineBindings.valueText(value);
+                end
+                data(row,:) = {label,display};
+            end
+            obj.StaticParams.Data = data;
+            obj.StaticParams.UserData = keys;
+            obj.StaticParams.ColumnEditable = [false true];
+            token = obj.parameterToken(node.id);
+            obj.StaticParams.CellEditCallback = @(table,event)obj.editStaticParameter(table,event,token,node.id,keys);
+        end
+        function editStaticParameter(obj,table,event,token,nodeId,keys)
+            if isempty(event.Indices) || event.Indices(2) ~= 2, return; end
+            row = event.Indices(1);
+            if row < 1 || row > numel(keys), return; end
+            try
+                assert(obj.SelectedStep > 0 && isempty(obj.selectedRun()), ...
+                    'detecdivui:StaticContext','Select a module in a pipeline draft.');
+                obj.assertParameterToken(token,nodeId);
+                node = obj.Template.nodes(obj.SelectedStep);
+                assert(strcmp(node.id,nodeId),'detecdivui:StaticContext','The selected module changed.');
+                key = keys{row};
+                base = node.params.(key);
+                value = obj.parseStaticValue(event.NewData,base);
+                table.Data{row,2} = event.PreviousData;
+                if isequaln(value,base), return; end
+                obj.modifyDefinition(nodeId,struct(key,{value}));
+            catch err
+                if obj.SelectedStep > 0 && isempty(obj.selectedRun())
+                    node = obj.Template.nodes(obj.SelectedStep);
+                    [~,activeKeys] = detecdivui.PipelineBindings.describe(node,obj.Template.nodes);
+                    obj.showStaticParameters(node,activeKeys);
+                end
+                obj.setStatus(err.message);
+            end
+        end
         function token = parameterToken(obj,nodeId)
             project = []; if ~isempty(obj.Session), project = obj.Session.Project; end
             index = find(strcmp({obj.Template.nodes.id},nodeId),1);
@@ -1837,7 +1864,7 @@ classdef PipelineWidget < handle
             assert(isequal(obj.Template,token.template) && isequal(project,token.project) && ...
                 strcmp(obj.RunPicker.Value,token.view) && obj.DefinitionContext == token.revision && isscalar(index) && ...
                 strcmp(jsonencode(obj.Template.nodes(index)),token.node),'detecdivui:StaticContext', ...
-                'The pipeline or project changed. Open Static Parameters again.');
+                'The selected module, pipeline or project changed. Select the parameter again.');
         end
         function modifyDefinition(obj,nodeId,params)
             settings = obj.Draft.Settings; overrides = obj.Draft.Overrides;
@@ -1938,44 +1965,6 @@ classdef PipelineWidget < handle
             obj.selectDraft();
             obj.showParams(index);
         end
-        function applyParameter(obj)
-            if obj.SelectedParam == 0, return; end
-            try
-                assert(strcmp(obj.RunPicker.Value,'draft'), ...
-                    'detecdivui:RunParameterOwner','Select a draft before editing run parameters.');
-                row = obj.SelectedParam; nodes = obj.Draft.effectiveNodes(); node = nodes(obj.SelectedStep);
-                key = obj.ParamKeys{row}; kind = detecdivui.RunDraft.valueKind(node.params.(key));
-                switch kind
-                    case 'number', value = obj.ValueNumber.Value;
-                    case 'logical', value = obj.ValueLogical.Value;
-                    case 'choice', value = obj.ValueChoice.Value;
-                    otherwise, value = obj.ValueText.Value;
-                end
-                obj.Draft.set(node.id,key,value); obj.invalidate();
-                obj.showParams(obj.SelectedStep); obj.selectParam(struct('Indices',[row 1]));
-                obj.setStatus('Run parameter updated');
-            catch err
-                obj.setStatus(err.message);
-            end
-        end
-        function resetParameter(obj)
-            if obj.SelectedParam == 0, return; end
-            if ~strcmp(obj.RunPicker.Value,'draft')
-                obj.setStatus('Select a draft before editing run parameters'); return;
-            end
-            row = obj.SelectedParam; node = obj.Template.nodes(obj.SelectedStep);
-            obj.Draft.reset(node.id,obj.ParamKeys{row}); obj.invalidate();
-            obj.showParams(obj.SelectedStep); obj.selectParam(struct('Indices',[row 1]));
-            obj.setStatus('Template value restored');
-        end
-        function clearParamEditor(obj)
-            obj.SelectedParam = 0;
-            for item = {obj.ValueText,obj.ValueNumber,obj.ValueLogical,obj.ValueChoice}
-                control = item{1}; control.Visible = 'off'; control.Enable = 'off';
-            end
-            obj.ValueText.Visible = 'on'; obj.ValueText.Value = '';
-            obj.ApplyParam.Enable = 'off'; obj.ResetParam.Enable = 'off';
-        end
         function refreshRuns(obj)
             obj.repairCompactViews();
             selected = obj.RunPicker.Value;
@@ -2017,15 +2006,14 @@ classdef PipelineWidget < handle
         function selectRun(obj,event)
             if isempty(event.Indices), return; end
             obj.SelectedBinding = 0; obj.BindingApply.Enable = 'off'; obj.BindingReset.Enable = 'off';
-            obj.BindingChoice.Enable = 'off'; obj.BindingScope.Enable = 'off'; obj.clearParamEditor();
+            obj.BindingChoice.Enable = 'off'; obj.BindingScope.Enable = 'off';
             obj.Inspect.UserData = event.Indices(1,1); obj.Inspect.Enable = 'on';
             obj.UseRunPipeline.Enable = 'on';
             obj.RunPicker.Value = obj.RunObjects(obj.Inspect.UserData).runId;
             obj.ModuleLabel.Text = 'Select a pipeline to edit a module';
             obj.ModuleLabel.Tooltip = '';
-            obj.StaticButton.Enable = 'off';
+            obj.clearStaticParameters();
             obj.BindingTable.Data = cell(0,4); obj.BindingRows = struct([]);
-            obj.Params.Data = cell(0,3); obj.ParamKeys = {}; obj.ParamSpecs = struct([]);
             obj.SelectedStep = 0;
             obj.updateViewIdentity(); obj.refreshLibrary();
             obj.Tabs.SelectedTab = obj.RunTab;
@@ -2059,9 +2047,9 @@ classdef PipelineWidget < handle
         end
         function status = outcome(obj,run)
             status = run.status;
-            if ~ismember(status,{'done','failed','canceled','cancelled'}), return; end
+            if isempty(obj.RunObjects) || ~ismember(status,{'done','failed','canceled','cancelled'}), return; end
             index = find(strcmp({obj.RunObjects.runId},run.runId),1);
-            if ~isempty(index) && ~isempty(obj.RunReviews{index})
+            if ~isempty(index) && index <= numel(obj.RunReviews) && ~isempty(obj.RunReviews{index})
                 status = obj.RunReviews{index}.status;
             end
         end
@@ -2186,6 +2174,50 @@ classdef PipelineWidget < handle
         end
     end
     methods (Static, Access = private)
+        function yes = isStaticNumericArray(value)
+            yes = isnumeric(value) && isreal(value) && ismatrix(value) && all(isfinite(value(:))) && ...
+                (~isinteger(value) || all(abs(double(value(:))) <= flintmax));
+        end
+        function value = parseStaticValue(input,base)
+            text = char(string(input));
+            kind = detecdivui.RunDraft.valueKind(base);
+            if ischar(base) && isempty(base), kind = 'text'; end
+            switch kind
+                case 'text'
+                    value = text;
+                    if isstring(base), value = string(text); end
+                case 'choice'
+                    options = string(base(1:end-1));
+                    assert(any(strcmp(options,text)),'detecdivui:StaticChoice', ...
+                        'Choose one of %s.',char(join(options,', ')));
+                    value = base;
+                    if isstring(base{end}), text = string(text); end
+                    value{end} = text;
+                case 'logical'
+                    text = strtrim(text);
+                    assert(any(strcmpi(text,{'true','false'})), ...
+                        'detecdivui:StaticLogical','Enter true or false.');
+                    value = strcmpi(text,'true');
+                otherwise
+                    assert(detecdivui.PipelineWidget.isStaticNumericArray(base), ...
+                        'detecdivui:StaticType','This structured value is read-only.');
+                    if isscalar(base)
+                        value = str2double(text);
+                        validateattributes(value,{'numeric'},{'scalar','real','finite'});
+                    else
+                        value = jsondecode(text);
+                        validateattributes(value,{'numeric'},{'2d','real','finite'});
+                        if isempty(value) && isempty(base), value = base; return; end
+                        if isrow(base) && isvector(value), value = reshape(value,1,[]); end
+                    end
+                    if isinteger(base)
+                        validateattributes(value,{'numeric'},{'integer','>=',max(-flintmax,double(intmin(class(base)))), ...
+                            '<=',min(flintmax,double(intmax(class(base))))});
+                    end
+                    value = cast(value,class(base));
+                    assert(all(isfinite(value(:))),'detecdivui:StaticNumber','The value is outside the supported range.');
+            end
+        end
         function name = pipelineFileLabel(path)
             [folder,name,extension] = fileparts(char(path));
             if strcmpi([name extension],'pipeline.json'), [~,name] = fileparts(folder);

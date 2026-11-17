@@ -46,6 +46,9 @@ disp('Pipeline browser test passed: table and graph in a single workspace, singl
         viewer = detecdiv_ui([],'Visible','off','DiscoverWorkspace',true,'LayoutFile','', ...
             'AutoSaveLayout',false,'RecentProjectsFile','','RecentPipelinesFile','');
         stopMenus();
+        assert(isempty(viewer.Pipeline.Templates), ...
+            'Workspace discovery exposed an unrelated pipeline in the current project.');
+        viewer.Pipeline.addTemplate(template);
     end
     function selectFromLibrary(viewer)
         assert(~any(strcmp({viewer.WorkspaceObjects.kind},'pipeline')));
@@ -62,7 +65,7 @@ disp('Pipeline browser test passed: table and graph in a single workspace, singl
         assert(isempty(ancestor(table,'uitab')) && isempty(ancestor(graph,'uitab')));
         picker = findall(figure,'Tag','pipeline-run-picker'); assert(isscalar(picker));
         row = find(cellfun(@(item)strcmp(item.kind,'open') && isequal(item.template,template),table.UserData),1);
-        assert(~isempty(row),'The workspace pipeline was not listed in its browser.');
+        assert(~isempty(row),'The pipeline opened for this project was not listed.');
         table.Selection = row;
         table.CellSelectionCallback(table,struct('Indices',row));
         assert(viewer.Pipeline.Template == template);

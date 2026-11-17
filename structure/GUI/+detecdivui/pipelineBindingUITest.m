@@ -25,12 +25,18 @@ assert(strcmp(bindings.Data{1,4},'This Run *'));
 bindings.CellSelectionCallback(bindings,struct('Indices',[1 1]));
 scope.Value = 'Pipeline'; choice.Value = '@resource:source:load'; apply.ButtonPushedFcn(apply,[]);
 assert(isempty(w.Draft.Overrides) && w.Template ~= template && isequaln(template.nodes,original));
-dialog = w.openStaticParameters('pattern'); dialog.Controls.threshold.Value = .6;
-assert(dialog.apply() && w.Template.nodes(2).params.threshold == .6 && template.nodes(2).params.threshold == target.params.threshold);
-dialog = w.openStaticParameters('pattern'); dialog.Controls.threshold.Value = .7;
-w.newTemplate('Different definition');
-assert(~dialog.apply() && isgraphics(dialog.Figure),'A stale static dialog was allowed to edit another pipeline.');
-delete(dialog);
+static = findall(w.SettingsFigure,'Tag','pipeline-static-table');
+row = find(strcmp(static.UserData,'threshold'),1);
+assert(isscalar(row) && strcmp(ancestor(static,'uitab').Title,'Static Parameters'));
+editStatic(row,'.6');
+assert(w.Template.nodes(2).params.threshold == .6 && template.nodes(2).params.threshold == target.params.threshold);
+editStatic(row,'invalid');
+assert(w.Template.nodes(2).params.threshold == .6 && str2double(static.Data{row,2}) == .6);
+stale = static.CellEditCallback;
+event = struct('Indices',[row 2],'PreviousData',static.Data{row,2},'NewData','.7');
+other = w.newTemplate('Different definition');
+stale(static,event);
+assert(w.Template == other && isempty(other.nodes) && isempty(static.Data));
 assert(isempty(project.processing.pipelineRun) && isequaln(template.nodes,original));
 % A channel set is not an editable scalar text value. Applying its display
 % label must never replace the original cell-valued binding.
@@ -41,12 +47,14 @@ bindings.CellSelectionCallback(bindings,struct('Indices',[1 1]));
 assert(strcmp(apply.Enable,'off') && strcmp(choice.Enable,'off'));
 apply.ButtonPushedFcn(apply,[]);
 assert(w.Template == multi && isequal(multi.nodes(2).params.channel,{'Phase','Mask'}));
-dialog = w.openStaticParameters('pattern'); dialog.Controls.threshold.Value = .8;
+row = find(strcmp(static.UserData,'threshold'),1);
+stale = static.CellEditCallback;
+event = struct('Indices',[row 2],'PreviousData',static.Data{row,2},'NewData','.8');
 run = pipelineRun(); run.runId = 'saved'; run.templateId = 'Saved pipeline'; run.status = 'done';
 run.ctx.pipelineSpec = struct('nodes',original,'edges',struct([]),'branches',struct([])); before = run.ctx;
 project.processing.pipelineRun = run; w.selectProjectRun(run.runId,project);
-assert(strcmp(apply.Enable,'off') && ~dialog.apply() && isequaln(run.ctx,before));
-delete(dialog);
+stale(static,event);
+assert(strcmp(apply.Enable,'off') && isempty(static.Data) && isequaln(run.ctx,before));
 enum = pipeline(); enum.strid = 'Channel choices'; enum.nodes = original;
 enum.nodes(2).params.channel = {'Phase','Mask','Phase'}; w.addTemplate(enum); w.selectDraft();
 block = findall(w.Graph.Axes,'Tag','pipeline-graph-node','UserData',2); block.ButtonDownFcn(block,[]);
@@ -55,7 +63,25 @@ assert(strcmp(apply.Enable,'on') && any(strcmp(choice.Items,'Mask')));
 scope.Value = 'This Run'; choice.Value = '@load.channels'; apply.ButtonPushedFcn(apply,[]);
 assert(strcmp(w.Draft.Overrides.params.channel{end},'@load.channels') && ...
     isequal(enum.nodes(2).params.channel,{'Phase','Mask','Phase'}));
-disp('Pipeline binding UI test passed: symbolic values and graph, typed static edits, run overrides, protected source definitions and stale dialog rejection.');
+% The ROI extraction binding is visible, with the legacy selector kept internal.
+extraction = pipeline(); extraction.strid = 'ROI extraction';
+extraction.nodes = node('extract',roiExtract.setparam());
+extraction.nodes.type = 'roiExtract'; extraction.nodes.pkg = 'roiExtract';
+w.addTemplate(extraction); w.selectDraft();
+assert(ismember('extractChannels',{bindings.UserData.param}));
+assert(~ismember('channels',static.UserData) && ~ismember('channels',{bindings.UserData.param}));
+drift = find(strcmp(static.UserData,'correctDrift'),1);
+assert(isscalar(drift) && strcmp(static.Data{drift,2},'true'));
+editStatic(drift,'false');
+assert(extraction.nodes.params.correctDrift && ~w.Template.nodes.params.correctDrift);
+disp('Pipeline binding UI test passed: symbolic values and graph, typed static edits, run overrides, protected source definitions and stale edit rejection.');
+
+    function editStatic(row,text)
+        previous = static.Data{row,2};
+        static.Data{row,2} = text;
+        static.CellEditCallback(static,struct('Indices',[row 2], ...
+            'PreviousData',previous,'NewData',text));
+    end
 end
 
 function n = node(id,params)
