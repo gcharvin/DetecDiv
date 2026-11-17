@@ -1,6 +1,6 @@
 # Pipeline: compact control, shared run settings
 
-The Pipeline tab places the catalogue and run history at the top left and the graph at the top right. Run, Module and Checks use the full width below them.
+The Pipeline tab places the catalogue and run history at the top left and the graph at the top right. Run, Module, Checks and Monitor use the full width below them.
 
 ## Compact widget
 
@@ -32,6 +32,8 @@ Process exposes Define ROIs, Segment Cells, Track Cells, Measure Signals, Analyz
 ## Run Settings
 
 Run has the shared RunSetup controls for run ID, source, FOV/ROI/frames, resume policy, output policy, execution device, destination, and description. New Run starts a draft. Save Run records the configuration; Run validates and submits it through the shared local MATLAB or Hub launcher. Local WSL uses the local MATLAB launcher and sets the Python backend to WSL. Checks shows validation and dry-run messages, or the saved run's reported issues.
+
+Monitor opens on submission and shows the console, latest progress message and final status. Local output arrives from the MATLAB worker. Hub runs use background status polling and follow the shared run log when available. The run selector keeps the consoles of runs launched from this viewer separate.
 
 Module contains Parameter Bindings and Run Parameters. Static opens typed parameters with Apply and Cancel. Run history shows the saved graph. Use Pipeline brings a run snapshot into an editable draft.
 

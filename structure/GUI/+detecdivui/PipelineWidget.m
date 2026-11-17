@@ -11,6 +11,7 @@ classdef PipelineWidget < handle
         RunGraph
         Setup
         Progress
+        Monitor
         SettingsFigure
         CompactGraph
         Proposal = []
@@ -283,6 +284,7 @@ classdef PipelineWidget < handle
             obj.UseRunPipeline = uibutton(actions,'Text','Use Pipeline','Enable','off','Tag','pipeline-use-run', ...
                 'ButtonPushedFcn',@(~,~)obj.useRunPipeline());
             obj.Tabs.SelectedTab = obj.RunTab;
+            obj.Monitor = detecdivui.RunMonitor(obj.Tabs);
             obj.RunState = uilabel(legacy,'Text','Draft','Tag','pipeline-run-state','Interpreter','none');
             obj.NewRun.Parent = leftActions; obj.NewRun.Layout.Row = 1; obj.NewRun.Layout.Column = 1;
             uibutton(leftActions,'Text','Plan...','Tag','pipeline-plan', ...
@@ -430,6 +432,7 @@ classdef PipelineWidget < handle
             list.Layout.Row = 1;
         end
         function delete(obj)
+            if ~isempty(obj.Monitor) && isvalid(obj.Monitor), delete(obj.Monitor); end
             if ~isempty(obj.StaticDialog) && isvalid(obj.StaticDialog), delete(obj.StaticDialog); end
             if ~isempty(obj.Planner) && isvalid(obj.Planner), delete(obj.Planner); end
             if isgraphics(obj.PlanHistoryFigure), delete(obj.PlanHistoryFigure); end
@@ -1095,10 +1098,14 @@ classdef PipelineWidget < handle
             run = obj.saveRun();
             if isempty(run), return; end
             project = obj.Session.Project;
+            monitor = obj.Monitor;
+            entry = monitor.begin(project.io.file,run,settings.executionTarget);
             activity = obj.Progress.begin('Submitting run...'); %#ok<NASGU>
             try
                 if strcmp(settings.executionTarget,'hub')
-                    detecdiv_hub_submit_pipeline_run(run,project);
+                    hub = detecdiv_hub_settings_get();
+                    [job,run] = detecdiv_hub_submit_pipeline_run(run,project,'Hub',hub);
+                    monitor.startHub(entry,job,run.path,hub,@(state)obj.updateHubRunStatus(run,state));
                 else
                     snapshot = detecdivui.ProjectRuns.snapshot(run);
                     snapshot.setPath(fullfile(run.path,'pipeline_snapshot'));
@@ -1106,13 +1113,15 @@ classdef PipelineWidget < handle
                     snapshotFile = fullfile(snapshot.path,'pipeline.json');
                     detecdiv_local_submit_pipeline_run(run,project,snapshotFile, ...
                         'TemplateSnapshotPath',snapshotFile, ...
-                        'CompletionCallback',@(result,~,~)obj.runFinished(project,run,result));
-                    run.status = 'queued';
+                        'EventCallback',@(event)monitor.localEvent(entry,event), ...
+                        'CompletionCallback',@(result,~,~)obj.runFinished(project,run,result,entry));
+                    if strcmp(run.status,'new'), run.status = 'queued'; end
+                    monitor.queued(entry);
                 end
-                obj.Tabs.SelectedTab = obj.RunTab;
-                obj.selectCompactRun();
+                obj.updateHistory();
                 obj.setStatus(['Submitted ' run.runId]);
             catch err
+                monitor.finish(entry,'Submission error',err.message);
                 obj.setStatus(err.message);
             end
         end
@@ -1324,19 +1333,38 @@ classdef PipelineWidget < handle
             if isempty(obj.openLibrarySelection()), return; end
             obj.Tabs.SelectedTab = obj.RunTab;
         end
-        function runFinished(obj,project,run,result)
+        function updateHubRunStatus(obj,run,state)
+            if ~isvalid(run), return; end
+            run.ctx.hub.status = state;
+            if any(strcmpi(state,{'done','failed','cancelled','canceled'}))
+                run.status = state;
+            else
+                run.status = ['hub_' state];
+            end
+            if ~isempty(obj.RunObjects)
+                index = find(arrayfun(@(item)isequal(item,run),obj.RunObjects),1);
+                if ~isempty(index) && index <= numel(obj.RunReviews), obj.RunReviews{index} = []; end
+            end
+            obj.updateHistory();
+        end
+        function runFinished(obj,project,run,result,entry)
             if ~isvalid(obj), return; end
+            status = char(string(obj.field(result,'status','failed')));
+            obj.Monitor.finish(entry,status,obj.field(result,'error',''));
             [loaded,~] = pipelineRunLoad(run.path);
             if ~isempty(loaded)
+                loaded.status = status;
                 runs = detecdivui.ProjectRuns.cached(project);
                 index = find(strcmp({runs.runId},run.runId),1);
                 if ~isempty(index), runs(index) = loaded; project.processing.pipelineRun = runs; end
-            elseif isfield(result,'status')
-                run.status = char(string(result.status));
+            else
+                run.status = status;
             end
             if isequal(project,obj.RunsProject)
+                tab = obj.Tabs.SelectedTab;
                 obj.refreshRuns(); obj.refreshLibrary();
                 if ~isempty(obj.selectedRun()), obj.reviewRun(); end
+                if isgraphics(tab), obj.Tabs.SelectedTab = tab; end
             end
         end
         function template = openLinkedPipeline(obj,link)
