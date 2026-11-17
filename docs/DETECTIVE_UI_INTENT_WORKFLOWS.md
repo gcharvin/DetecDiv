@@ -10,9 +10,11 @@ Segmentation and **Process > Prepare Active ROI Segmentation** share the same co
 
 The default budgets are 8,192 for input and 256 for output. Detective checks serialized input size in UTF-8 bytes and passes the output limit to [OpenAI Responses](https://developers.openai.com/api/docs/guides/function-calling). OpenAI mode allows up to five tool calls per user request followed by a final reply. Each user request starts a fresh model context.
 
-In **Assistant > Settings**, **Set API Key** opens the MATLAB vault prompt. The vault keeps the key across restarts on the same computer under the same user account. **Apply** saves the provider, model and budgets as local MATLAB preferences. `detecdivui.assistantTest()` exercises tool chaining with canned API responses, settings restoration, ROI scoping and dry-run validation.
+In **Assistant > Settings**, select a **Provider**. OpenAI and Cohere share the **Model** and **API key** fields. **Set API Key** opens the MATLAB vault, which keeps each key under its own provider across restarts. **Apply** saves the selected provider, each provider's model and the budgets as local MATLAB preferences. Cohere uses [Chat V2](https://docs.cohere.com/v2/reference/chat) with the same Detective actions.
 
-**Qwen (Detective Hub)** uses the configured Hub session and checks the server-managed model when you select it. **Connect to Detective Hub** opens the shared Hub sign-in dialog. Once connected, the settings show whether Qwen is available. Qwen uses the Hub text endpoint for replies and may propose structured actions for Detective to validate locally. Its generation limit is configured on the Hub. Switching providers keeps the saved OpenAI key and model available.
+**Qwen (Detective Hub)** uses the configured Hub session and shows the server-managed model and its availability when you select it. **Connect to Detective Hub** opens the shared Hub sign-in dialog when needed. Qwen uses the Hub text endpoint for replies and may propose structured actions for Detective to validate locally. Its generation limit is configured on the Hub.
+
+**Test Model** checks the selected configuration before applying it. For a remote provider, it sends a short text prompt without project data or tools. For the simulated provider, it checks a local response. `detecdivui.assistantTest()` covers provider switching, settings restoration, tool chaining with canned API responses, ROI scoping and dry-run validation.
 
 Design from Gilles's UI discussion, 4 November 2026. The first implementation now provides metadata-only proposals, graph deltas and independent editable drafts. Automatic execution remains a later tranche. “Segment Cells” is an example of the general interaction, not a selected implementation priority.
 

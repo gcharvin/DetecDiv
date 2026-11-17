@@ -14,12 +14,12 @@ classdef AssistantWidget < handle
         Budget
         Busy = false
         SettingsWindow = []
-        Settings = struct('provider','Simulated','model','gpt-6.1-terra')
+        Settings = struct('provider','Simulated','models', ...
+            struct('OpenAI','gpt-6.1-terra','Cohere','command-r7b-12-2024'))
     end
     properties (Constant,Access=private)
         PreferenceGroup = 'DetecDivUI'
         PreferenceName = 'AssistantSettings'
-        OpenAISecret = 'DetecDivUI/OpenAIAPIKey'
         HubProvider = 'Qwen (Detective Hub)'
     end
     methods
@@ -56,20 +56,41 @@ classdef AssistantWidget < handle
     methods (Access=private)
         function restoreSettings(obj)
             saved = getpref(obj.PreferenceGroup,obj.PreferenceName,struct());
-            if ~isstruct(saved) || ~isscalar(saved) || ~all(isfield(saved,{'provider','model','budget'}))
+            if ~isstruct(saved) || ~isscalar(saved) || ~all(isfield(saved,{'provider','budget'}))
                 return;
             end
-            if ischar(saved.provider) && any(strcmp(saved.provider,{'Simulated','OpenAI',obj.HubProvider})) && ...
-                    ischar(saved.model) && isrow(saved.model) && ~isempty(strtrim(saved.model)) && ...
-                    detecdivui.AssistantIntent.validBudget(saved.budget)
-                obj.Settings = struct('provider',saved.provider,'model',saved.model);
-                obj.Budget = saved.budget;
+            if ~ischar(saved.provider) || ~any(strcmp(saved.provider,obj.providers())) || ...
+                    ~detecdivui.AssistantIntent.validBudget(saved.budget)
+                return;
             end
+            models = obj.Settings.models;
+            if isfield(saved,'models') && isstruct(saved.models) && isscalar(saved.models)
+                for name = fieldnames(models)'
+                    field = name{1};
+                    if isfield(saved.models,field) && obj.validModel(saved.models.(field))
+                        models.(field) = strtrim(saved.models.(field));
+                    end
+                end
+            elseif isfield(saved,'model') && obj.validModel(saved.model)
+                models.OpenAI = strtrim(saved.model);
+            end
+            obj.Settings = struct('provider',saved.provider,'models',models);
+            obj.Budget = saved.budget;
+        end
+        function names = providers(obj)
+            names = [{'Simulated'},fieldnames(obj.Settings.models)',{obj.HubProvider}];
+        end
+        function valid = validModel(~,model)
+            valid = ischar(model) && isrow(model) && ~isempty(strtrim(model));
+        end
+        function name = secretName(~,provider)
+            name = ['DetecDivUI/' provider 'APIKey'];
         end
         function label = providerText(obj)
-            if strcmp(obj.Settings.provider,'OpenAI')
-                label = ['OpenAI · ' obj.Settings.model];
-            elseif strcmp(obj.Settings.provider,obj.HubProvider)
+            provider = obj.Settings.provider;
+            if isfield(obj.Settings.models,provider)
+                label = [provider ' · ' obj.Settings.models.(provider)];
+            elseif strcmp(provider,obj.HubProvider)
                 label = obj.HubProvider;
             elseif isequal(obj.Provider,@detecdivui.AssistantIntent.mock)
                 label = 'Simulated provider';
@@ -77,99 +98,196 @@ classdef AssistantWidget < handle
                 label = 'Custom provider';
             end
         end
-        function label = keyButtonText(obj)
+        function label = keyButtonText(obj,provider)
             label = 'Set API Key...';
-            if isSecret(obj.OpenAISecret), label = 'Replace Saved Key...'; end
+            if isSecret(obj.secretName(provider)), label = 'Replace Saved Key...'; end
         end
-        function setKey(obj,button,window)
+        function setKey(obj,provider,button,window)
             try
-                setSecret(obj.OpenAISecret,Overwrite=true);
-                if isgraphics(button), button.Text = obj.keyButtonText(); end
+                setSecret(obj.secretName(provider),Overwrite=true);
+                if isgraphics(button), button.Text = obj.keyButtonText(provider); end
             catch
                 if isgraphics(window)
-                    uialert(window,'The MATLAB vault could not save the key.','OpenAI API Key');
+                    uialert(window,'The MATLAB vault could not save the key.','API Key');
                 end
+            end
+        end
+        function [message,result] = remoteChat(obj,prompt,provider,model,budget,dispatch)
+            if strcmp(provider,obj.HubProvider)
+                [message,result] = detecdivui.AssistantHub.chat(prompt,obj.Viewer.Hub.settings(),budget,dispatch);
+                return;
+            end
+            secret = obj.secretName(provider);
+            assert(isSecret(secret),'detecdivui:AssistantKey','Save your %s API key in Assistant Settings.',provider);
+            key = char(getSecret(secret));
+            if strcmp(provider,'OpenAI')
+                [message,result] = detecdivui.AssistantOpenAI.chat(prompt,model,key,budget,dispatch);
+            else
+                [message,result] = detecdivui.AssistantCohere.chat(prompt,model,key,budget,dispatch);
             end
         end
         function showSettings(obj)
             if isgraphics(obj.SettingsWindow), figure(obj.SettingsWindow); return; end
-            window = uifigure('Name','Assistant Settings','Position',[200 200 520 330], ...
+            window = uifigure('Name','Assistant Settings','Position',[200 200 510 300], ...
                 'Tag','assistant-settings-window');
             obj.SettingsWindow = window;
-            grid = uigridlayout(window,[8 2],'RowHeight',{28,28,28,28,28,34,32,32}, ...
-                'ColumnWidth',{135,'1x'},'Padding',[12 12 12 12]);
+            grid = uigridlayout(window,[7 2],'ColumnWidth',{135,'1x'}, ...
+                'Padding',[12 12 12 12],'RowSpacing',6);
             uilabel(grid,'Text','Provider');
-            provider = uidropdown(grid,'Items',{'Simulated','OpenAI',obj.HubProvider},'Value',obj.Settings.provider, ...
+            provider = uidropdown(grid,'Items',obj.providers(),'Value',obj.Settings.provider, ...
                 'Tag','assistant-settings-provider');
-            uilabel(grid,'Text','OpenAI model');
-            model = uieditfield(grid,'text','Value',obj.Settings.model,'Tag','assistant-settings-model');
-            uilabel(grid,'Text','OpenAI API key');
-            keyButton = uibutton(grid,'Text',obj.keyButtonText(),'Tag','assistant-settings-key', ...
+            modelLabel = uilabel(grid,'Text','Model');
+            model = uieditfield(grid,'text','Tag','assistant-settings-model');
+            keyLabel = uilabel(grid,'Text','API key');
+            key = uibutton(grid,'Tag','assistant-settings-key', ...
                 'Tooltip','Open the MATLAB vault prompt. Saving there takes effect immediately.', ...
-                'ButtonPushedFcn',@(button,~)obj.setKey(button,window));
+                'ButtonPushedFcn',@(~,~)changeKey());
             uilabel(grid,'Text','Input budget');
             input = uieditfield(grid,'numeric','Value',obj.Budget.inputTokens,'Limits',[1 Inf], ...
                 'RoundFractionalValues','on','Tag','assistant-settings-input-budget');
-            uilabel(grid,'Text','Output budget');
+            outputLabel = uilabel(grid,'Text','Output budget');
             output = uieditfield(grid,'numeric','Value',obj.Budget.outputTokens,'Limits',[1 Inf], ...
                 'RoundFractionalValues','on','Tag','assistant-settings-output-budget');
-            hubStatus = uilabel(grid,'Text','','WordWrap','on','Tag','assistant-hub-status');
-            hubStatus.Layout.Row = 6; hubStatus.Layout.Column = [1 2];
-            hubButton = uibutton(grid,'Text','Connect to Detective Hub…','Tag','assistant-hub-connect', ...
-                'ButtonPushedFcn',@(~,~)connectOrCheck());
-            hubButton.Layout.Row = 7; hubButton.Layout.Column = [1 2];
-            button = uibutton(grid,'Text','Apply','Tag','assistant-settings-apply', ...
+            statusLabel = uilabel(grid,'Text','','WordWrap','on','Tag','assistant-settings-status');
+            statusLabel.Layout.Row = 6; statusLabel.Layout.Column = [1 2];
+            actions = uigridlayout(grid,[1 3],'ColumnWidth',{'fit','1x',95},'Padding',[0 0 0 0]);
+            actions.Layout.Row = 7; actions.Layout.Column = [1 2];
+            testButton = uibutton(actions,'Text','Test Model','Tag','assistant-settings-test', ...
+                'ButtonPushedFcn',@(~,~)testModel());
+            connect = uibutton(actions,'Text','Connect to Detective Hub…','Tag','assistant-hub-connect', ...
+                'ButtonPushedFcn',@(~,~)connectHub());
+            connect.Layout.Column = 2;
+            applyButton = uibutton(actions,'Text','Apply','Tag','assistant-settings-apply', ...
                 'ButtonPushedFcn',@(~,~)apply());
-            button.Layout.Row = 8; button.Layout.Column = 2;
-            status = struct('connected',false,'ready',false);
+            applyButton.Layout.Column = 3;
+            models = obj.Settings.models;
+            selected = '';
+            hubStatus = [];
             provider.ValueChangedFcn = @(~,~)providerChanged();
+            model.ValueChangedFcn = @(~,~)showStatus();
+            input.ValueChangedFcn = @(~,~)showStatus();
+            output.ValueChangedFcn = @(~,~)showStatus();
             providerChanged();
 
             function providerChanged()
-                usingHub = strcmp(provider.Value,obj.HubProvider);
-                model.Enable = ~usingHub;
-                keyButton.Enable = ~usingHub;
-                hubStatus.Visible = usingHub;
-                hubButton.Visible = usingHub;
-                button.Enable = true;
-                if usingHub, checkHub(); end
+                rememberModel();
+                selected = provider.Value;
+                hasKey = isfield(models,selected);
+                usingHub = strcmp(selected,obj.HubProvider);
+                hasModel = hasKey || usingHub;
+                modelLabel.Visible = hasModel;
+                model.Visible = hasModel;
+                model.Editable = hasKey;
+                keyLabel.Visible = hasKey;
+                key.Visible = hasKey;
+                outputLabel.Visible = ~usingHub;
+                output.Visible = ~usingHub;
+                grid.RowHeight = {28,28*hasModel,28*hasKey,28,28*~usingHub,'1x',32};
+                connect.Visible = false;
+                model.Value = '';
+                if hasKey
+                    model.Value = models.(selected);
+                    key.Text = obj.keyButtonText(selected);
+                end
+                if usingHub
+                    checkHub();
+                else
+                    showStatus();
+                end
+            end
+            function rememberModel()
+                if ~isempty(selected) && isfield(models,selected) && obj.validModel(model.Value)
+                    models.(selected) = strtrim(model.Value);
+                end
+            end
+            function budget = currentBudget()
+                budget = struct('inputTokens',input.Value,'outputTokens',output.Value);
+            end
+            function showStatus()
+                if strcmp(selected,obj.HubProvider)
+                    statusLabel.Text = hubStatus.message;
+                elseif isfield(models,selected) && ~isSecret(obj.secretName(selected))
+                    statusLabel.Text = 'Set an API key to test this model.';
+                elseif strcmp(selected,'Simulated')
+                    statusLabel.Text = 'Local simulation';
+                else
+                    statusLabel.Text = 'Ready to test';
+                end
+            end
+            function changeKey()
+                obj.setKey(selected,key,window);
+                if isgraphics(window), showStatus(); end
             end
             function checkHub()
-                hubStatus.Text = 'Checking Detective Hub…';
-                hubButton.Enable = false;
-                button.Enable = false;
-                provider.Enable = false;
-                drawnow;
+                busy = startCheck('Checking Detective Hub…');
                 if ~isgraphics(window), return; end
-                status = detecdivui.AssistantHub.status(obj.Viewer.Hub.settings());
-                if ~isgraphics(window), return; end
-                hubStatus.Text = status.message;
-                if status.connected
-                    hubButton.Text = 'Check Qwen Again';
-                else
-                    hubButton.Text = 'Connect to Detective Hub…';
+                try
+                    refreshHub();
+                    showStatus();
+                catch err
+                    statusLabel.Text = ['Check failed. ' err.message];
                 end
-                hubButton.Enable = true;
-                provider.Enable = true;
-                button.Enable = status.ready;
             end
-            function connectOrCheck()
-                if ~status.connected
-                    obj.Viewer.Hub.connect(window);
-                end
+            function refreshHub()
+                hubStatus = detecdivui.AssistantHub.status(obj.Viewer.Hub.settings());
+                model.Value = hubStatus.model;
+                connect.Visible = ~hubStatus.connected;
+            end
+            function connectHub()
+                obj.Viewer.Hub.connect(window);
                 if isgraphics(window), checkHub(); end
             end
+            function testModel()
+                busy = startCheck('Testing model…');
+                if ~isgraphics(window), return; end
+                budget = currentBudget();
+                try
+                    if strcmp(selected,'Simulated')
+                        action = detecdivui.AssistantIntent.resolve('List channels',@detecdivui.AssistantIntent.mock,budget);
+                        assert(strcmp(action,'list_channels'),'detecdivui:AssistantTest','Unexpected response.');
+                        statusLabel.Text = 'Test passed. Local simulation answered.';
+                        return;
+                    end
+                    if strcmp(selected,obj.HubProvider)
+                        refreshHub();
+                        if ~hubStatus.ready, showStatus(); return; end
+                    else
+                        assert(obj.validModel(model.Value),'detecdivui:AssistantModel','Enter a model name.');
+                    end
+                    answer = obj.remoteChat('Reply with the single word DETECTIVE_OK.', ...
+                        selected,strtrim(model.Value),budget,[]);
+                    if contains(answer,'DETECTIVE_OK','IgnoreCase',true)
+                        statusLabel.Text = 'Test passed. Model answered.';
+                    else
+                        statusLabel.Text = ['Test failed. ' answer];
+                    end
+                catch err
+                    statusLabel.Text = ['Test failed. ' err.message];
+                end
+            end
+            function finish = startCheck(message)
+                statusLabel.Text = message;
+                controls = {provider,model,key,input,output,testButton,connect,applyButton};
+                for control = controls, control{1}.Enable = 'off'; end
+                finish = onCleanup(@()endCheck(controls));
+                drawnow;
+            end
+            function endCheck(controls)
+                if ~isgraphics(window), return; end
+                for control = controls, control{1}.Enable = 'on'; end
+            end
             function apply()
-                if strcmp(provider.Value,obj.HubProvider) && ~status.ready, return; end
-                chosenModel = strtrim(model.Value);
-                if isempty(chosenModel)
-                    uialert(window,'Enter an OpenAI model.','Assistant Settings'); return;
+                if isfield(models,selected)
+                    if ~obj.validModel(model.Value)
+                        uialert(window,'Enter a model name.','Assistant Settings'); return;
+                    end
+                    if ~isSecret(obj.secretName(selected))
+                        uialert(window,'Use Set API Key to save your key.','Assistant Settings'); return;
+                    end
                 end
-                if strcmp(provider.Value,'OpenAI') && ~isSecret(obj.OpenAISecret)
-                    uialert(window,'Use Set API Key to save your OpenAI key.','Assistant Settings'); return;
-                end
-                budget = struct('inputTokens',input.Value,'outputTokens',output.Value);
-                settings = struct('provider',provider.Value,'model',chosenModel);
+                rememberModel();
+                settings = struct('provider',selected,'models',models);
+                budget = currentBudget();
                 saved = settings;
                 saved.budget = budget;
                 try
@@ -219,19 +337,15 @@ classdef AssistantWidget < handle
             if ~isvalid(obj), return; end
             try
                 target = obj.Viewer.assistantTarget();
-                dispatch = @(action,argument)obj.Viewer.runAssistantAction(action,target,argument);
-                if strcmp(obj.Settings.provider,obj.HubProvider)
-                    [message,result] = detecdivui.AssistantHub.chat(prompt,obj.Viewer.Hub.settings(),obj.Budget,dispatch);
-                elseif strcmp(obj.Settings.provider,'OpenAI')
-                    assert(isSecret(obj.OpenAISecret),'detecdivui:AssistantKey', ...
-                        'Save an OpenAI API key in Assistant Settings.');
-                    key = char(getSecret(obj.OpenAISecret));
-                    [message,result] = detecdivui.AssistantOpenAI.chat(prompt,obj.Settings.model, ...
-                        key,obj.Budget,dispatch);
+                provider = obj.Settings.provider;
+                if ~strcmp(provider,'Simulated')
+                    model = '';
+                    if isfield(obj.Settings.models,provider), model = obj.Settings.models.(provider); end
+                    [message,result] = obj.remoteChat(prompt,provider,model,obj.Budget,@dispatch);
                 else
                     state = obj.Viewer.agentState();
                     [action,argument] = detecdivui.AssistantIntent.resolve(prompt,obj.Provider,obj.Budget,state);
-                    result = obj.Viewer.runAssistantAction(action,target,argument);
+                    result = dispatch(action,argument);
                     message = result.message;
                 end
                 if ~isvalid(obj), return; end
@@ -242,6 +356,10 @@ classdef AssistantWidget < handle
             end
             if ~isvalid(obj), return; end
             obj.appendMessage('assistant',message);
+
+            function reply = dispatch(action,argument)
+                [reply,target] = obj.Viewer.runAssistantAction(action,target,argument);
+            end
         end
         function endSubmit(obj)
             if ~isvalid(obj), return; end

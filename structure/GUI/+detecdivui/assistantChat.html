@@ -64,7 +64,7 @@ function setup(component) {
         if (!messages.length) {
             const hint = document.createElement('p');
             hint.className = 'hint';
-            hint.textContent = 'Try “List channels”, “Show only channel 1” or “List processes”.';
+            hint.textContent = 'Try “List FOVs”, “Show ROI 2 in FOV 1” or “Show only channel 1”.';
             history.append(hint);
         }
         for (const message of messages) bubble(message.role, message.text);

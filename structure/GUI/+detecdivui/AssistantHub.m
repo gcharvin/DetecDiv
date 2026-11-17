@@ -24,8 +24,8 @@ classdef AssistantHub
                 strcmp(reply.desired_state,'running') && ~reply.control_pending;
             status.model = char(string(reply.model));
             status.message = char(string(reply.message));
-            if status.ready && ~isempty(status.model)
-                status.message = ['Available · ' status.model];
+            if status.ready
+                status.message = 'Service available';
             end
         end
         function [message,prepared] = chat(prompt,hub,budget,dispatch,request)
@@ -38,16 +38,16 @@ classdef AssistantHub
     end
     methods (Static,Access=private)
         function response = exchange(payload,hub,budget,request)
-            tool = payload.tools{1};
-            allowAction = ~isfield(payload,'tool_choice');
+            allowAction = isfield(payload,'tools') && ~isfield(payload,'tool_choice');
             prompt = {payload.instructions};
             if allowAction
+                tool = payload.tools{1};
                 prompt{end+1} = char(tool.description);
                 prompt{end+1} = ['To propose one local Detective action, return only JSON in this form: ' ...
                     '{"detective_action":{"action":"ACTION_ID","argument":null}}. ' ...
                     'Use a string for an argument. Detective will execute it locally and return the result. ' ...
                     'When no action is needed, answer in plain text.'];
-            else
+            elseif isfield(payload,'tools')
                 prompt{end+1} = 'Answer the user in plain text using the tool results so far.';
             end
             prompt{end+1} = ['User request: ' jsonencode(payload.input{1}.content)];

@@ -12,17 +12,25 @@ classdef AssistantOpenAI
                 'description',strjoin(strcat({actions.id},": ",{actions.description},". ",{actions.argument}),newline), ...
                 'strict',true,'parameters',parameters);
             instructions = ['You assist with Detective microscopy workflows. Reply in the user''s language. ' ...
-                'Answer questions and use Detective tools to inspect the current view and process catalogue. ' ...
-                'You can call several tools in sequence. An explicit channel is an exact name or 1-based display row. ' ...
+                'Use Detective tools to inspect the view, navigate the active project and inspect the process catalogue. ' ...
+                'For an ROI in another FOV, use show_roi with "FOV / ROI". To then display a channel, call show_channel next. ' ...
+                'Use the listing tools to discover names or indices. An explicit channel is a name or 1-based display row. ' ...
                 'Ask when the target is ambiguous. Report results from tools and never claim a run was launched.'];
             input = {struct('role','user','content',strtrim(prompt))};
             prepared = [];
             updated = {};
+            testing = isempty(dispatch);
+            if testing
+                instructions = 'Reply to the connection test in plain text.';
+            end
             for step = 1:6
                 payload = struct('model',model,'instructions',instructions,'input',{input}, ...
                     'tools',{{tool}},'parallel_tool_calls',false,'store',false, ...
                     'include',{{'reasoning.encrypted_content'}},'max_output_tokens',budget.outputTokens);
                 if step==6, payload.tool_choice = 'none'; end
+                if testing
+                    payload = rmfield(payload,{'tools','parallel_tool_calls','include'});
+                end
                 if numel(unicode2native(jsonencode(payload),'UTF-8'))>budget.inputTokens
                     message = 'The request reached the input budget. Shorten the prompt or increase the budget in Settings.';
                     break;
@@ -46,7 +54,8 @@ classdef AssistantOpenAI
                     if isempty(message), message = 'The model returned no answer.'; end
                     return;
                 end
-                assert(isscalar(calls) && step<6,'detecdivui:AssistantDecision','The model returned an unexpected tool call.');
+                assert(~testing && isscalar(calls) && step<6, ...
+                    'detecdivui:AssistantDecision','The model returned an unexpected tool call.');
                 call = calls{1};
                 try
                     args = jsondecode(call.arguments);

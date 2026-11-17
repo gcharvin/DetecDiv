@@ -9,6 +9,10 @@ assert(strcmp(resolve('Affiche le BF et les contours puis prépare et valide la 
 assert(strcmp(resolve('Launch segmentation for all ROIs.',mock),'unsupported'));
 [command,argument] = resolve('affiche uniquement le channel 1',mock);
 assert(strcmp(command,'show_channel') && strcmp(argument,'1'));
+[command,argument] = resolve('Affiche la ROI 7 du FOV 2.',mock);
+assert(strcmp(command,'show_roi') && strcmp(argument,'2 / 7'));
+[command,argument] = resolve('Quels sont les noms de channels de la FOV 2 ?',mock);
+assert(strcmp(command,'list_channels') && strcmp(argument,'2'));
 reject(@()resolve(repmat('x',1,9000),mock),'detecdivui:AssistantInputLimit');
 reject(@()resolve(prompt,@(~)struct('complete',false,'json','')),'detecdivui:AssistantIncomplete');
 reject(@()resolve(prompt,@(~)reply('{"action":"show_and_prepare","roi":2}')),'detecdivui:AssistantDecision');
@@ -16,6 +20,7 @@ reject(@()resolve(prompt,@(~)reply(repmat('x',1,257))),'detecdivui:AssistantOutp
 testOpenAIResponse(resolve,prompt);
 testOpenAITools();
 testHubQwen();
+testCohere();
 
 folder = tempname; mkdir(folder); cleanupFiles = onCleanup(@()rmdir(folder,'s'));
 p = shallow(); p.io.path = folder; p.io.file = 'Assistant project'; p.fov.id = 'Position';
@@ -28,6 +33,18 @@ for k = 1:2
     r.display.rgb = ones(3); r.display.selectedchannel = [false true true];
     p.fov.roi(k) = r;
 end
+raw = fullfile(folder,'raw.tif');
+imwrite(bf,raw); imwrite(gfp,raw,'WriteMode','append');
+p.fov(2) = fov();
+p.fov(2).id = 'Position East';
+p.fov(2).channel = {'Phase','Fluo raw'};
+p.fov(2).isMultiTiff = true;
+p.fov(2).frames = [1 1]; p.fov(2).interval = [1 1];
+p.fov(2).tiffSource = {raw,raw}; p.fov(2).pageMap = {1,2};
+other = roi('Target ROI',[1 1 40 30]); other.path = folder;
+other.image = cat(3,bf,gfp); other.channelid = 1:2;
+other.display.channel = {'BF','Fluo ROI'};
+p.fov(2).roi = other;
 budget = struct('inputTokens',900,'outputTokens',100);
 v = detecdiv_ui(p,'Visible','off','DiscoverWorkspace',false,'LayoutFile','','AutoSaveLayout',false, ...
     'RecentProjectsFile','','RecentPipelinesFile','','RecentClassifiersFile','', ...
@@ -39,7 +56,7 @@ reject(@()v.runAssistantAction('prepare_segmentation'),'detecdivui:AssistantTarg
 
 selectROI(1); prior = v.assistantTarget(); selectROI(2);
 reject(@()v.runAssistantAction('show_and_prepare',prior),'detecdivui:AssistantTargetChanged');
-r = p.fov.roi(2); pixels = r.image; metadata = r.display;
+r = p.fov(1).roi(2); pixels = r.image; metadata = r.display;
 original = pipeline(); original.strid = 'Original'; v.Pipeline.addTemplate(original);
 panel = v.widgetFigure('Assistant');
 stop(timerfindall('Tag','DetecDivDockMenu'));
@@ -87,27 +104,71 @@ explicitResult = v.runAssistantAction(action,v.assistantTarget(),channel);
 assert(explicitResult.validated);
 explicitDraft = v.Pipeline.draftRun();
 assert(isequal(explicitDraft.ctx.pipelineSpec.nodes.params.channels,{'channel001_z001'}));
+prior = v.assistantTarget();
+positions = v.runAssistantAction('list_fovs');
+assert(contains(positions.message,'FOV 2 · Position East'));
+regions = v.runAssistantAction('list_rois',prior,'position east');
+assert(contains(regions.message,'ROI 1 · Target ROI'));
+rawChannels = v.runAssistantAction('list_channels',prior,'2');
+assert(contains(rawChannels.message,'2. Fluo raw') && v.Session.Zone==2 && v.Session.Position==1);
+[opened,rawTarget] = v.runAssistantAction('show_fov',prior,'Position East');
+assert(startsWith(opened.message,'Showing ') && v.Session.Position==2 && v.Session.Zone==0,opened.message);
+v.runAssistantAction('show_channel',rawTarget,'Fluo raw');
+assert(strcmp(v.activeLayer(),'Fluo raw'));
+reject(@()v.runAssistantAction('prepare_segmentation',rawTarget),'detecdivui:AssistantTarget');
+reject(@()v.runAssistantAction('show_channel',prior,'BF'),'detecdivui:AssistantTargetChanged');
+p.fov(2).tiffSource = {fullfile(folder,'offline.tif')};
+selectROI(2);
+[opened,roiTarget] = v.runAssistantAction('show_roi',v.assistantTarget(),'Position East / Target ROI');
+assert(startsWith(opened.message,'Showing ') && v.Session.Position==2 && v.Session.Zone==1,opened.message);
+v.runAssistantAction('show_channel',roiTarget,'fluo roi');
+assert(strcmp(v.activeLayer(),'Fluo ROI') && isequal([v.DisplayModel.Layers.visible],[false true]));
+selectROI(2);
+roiPrompt = 'Affiche la ROI Target ROI du FOV 2.';
+sendChat(window,roiPrompt,true);
+waitForReply(v,roiPrompt);
+assert(v.Session.Position==2 && v.Session.Zone==1 && contains(v.Assistant.LastResult.message,'Target ROI'));
 settingsButton = findall(panel,'Tag','assistant-settings');
 settingsButton.ButtonPushedFcn(settingsButton,[]);
 settingsWindow = findall(groot,'Tag','assistant-settings-window');
 assert(isscalar(settingsWindow));
 modelField = findall(settingsWindow,'Tag','assistant-settings-model');
-assert(strcmp(modelField.Value,'gpt-6.1-terra'));
 keyButton = findall(settingsWindow,'Tag','assistant-settings-key');
-assert(isa(keyButton,'matlab.ui.control.Button'));
+providerField = findall(settingsWindow,'Tag','assistant-settings-provider');
+testButton = findall(settingsWindow,'Tag','assistant-settings-test');
+statusField = findall(settingsWindow,'Tag','assistant-settings-status');
+assert(strcmp(modelField.Visible,'off') && strcmp(keyButton.Visible,'off'));
+testButton.ButtonPushedFcn(testButton,[]);
+assert(contains(statusField.Text,'Test passed'),statusField.Text);
+providerField.Value = 'OpenAI';
+providerField.ValueChangedFcn(providerField,[]);
+assert(strcmp(modelField.Value,'gpt-6.1-terra') && strcmp(keyButton.Visible,'on'));
+modelField.Value = 'test-persisted-model';
+providerField.Value = 'Cohere';
+providerField.ValueChangedFcn(providerField,[]);
+assert(strcmp(modelField.Value,'command-r7b-12-2024') && strcmp(keyButton.Visible,'on'));
+modelField.Value = 'test-cohere-model';
+providerField.Value = 'OpenAI';
+providerField.ValueChangedFcn(providerField,[]);
+assert(strcmp(modelField.Value,'test-persisted-model'));
+providerField.Value = 'Simulated';
+providerField.ValueChangedFcn(providerField,[]);
+assert(strcmp(modelField.Visible,'off') && strcmp(keyButton.Visible,'off'));
 previous = getpref('DetecDivUI','AssistantSettings',[]);
 hadPreference = ispref('DetecDivUI','AssistantSettings');
 cleanupPreferences = onCleanup(@()restorePreference(hadPreference,previous));
-modelField.Value = 'test-persisted-model';
 inputBudget = findall(settingsWindow,'Tag','assistant-settings-input-budget');
 inputBudget.Value = 6144;
 applyButton = findall(settingsWindow,'Tag','assistant-settings-apply');
 applyButton.ButtonPushedFcn(applyButton,[]);
 assert(~isgraphics(settingsWindow));
 saved = getpref('DetecDivUI','AssistantSettings');
-assert(isequal(saved,struct('provider','Simulated','model','test-persisted-model', ...
+assert(isequal(saved,struct('provider','Simulated', ...
+    'models',struct('OpenAI','test-persisted-model','Cohere','test-cohere-model'), ...
     'budget',struct('inputTokens',6144,'outputTokens',100))));
 saved.provider = 'OpenAI';
+saved.model = saved.models.OpenAI;
+saved = rmfield(saved,'models');
 setpref('DetecDivUI','AssistantSettings',saved);
 newPanel = uifigure('Visible','off');
 cleanupPanel = onCleanup(@()delete(newPanel));
@@ -190,6 +251,9 @@ round = 0;
 [answer,draft] = detecdivui.AssistantHub.chat('List channels',hub, ...
     detecdivui.AssistantIntent.defaultBudget(),@dispatch,@chatRequest);
 assert(strcmp(answer,'The view contains BF.') && isempty(draft) && round==2);
+[answer,draft] = detecdivui.AssistantHub.chat('Reply with DETECTIVE_OK.',hub, ...
+    detecdivui.AssistantIntent.defaultBudget(),[],@probeRequest);
+assert(strcmp(answer,'DETECTIVE_OK') && isempty(draft));
 
     function reply = statusRequest(method,path,~,settings)
         assert(strcmp(method,'GET') && strcmp(path,'/assistant/status') && settings.timeout<=8);
@@ -215,6 +279,50 @@ assert(strcmp(answer,'The view contains BF.') && isempty(draft) && round==2);
     function result = dispatch(action,argument)
         assert(strcmp(action,'list_channels') && isempty(argument));
         result = struct('message','1. BF','prepared',false);
+    end
+    function reply = probeRequest(method,path,payload,~)
+        assert(strcmp(method,'POST') && strcmp(path,'/assistant/chat'));
+        assert(contains(payload.message,'DETECTIVE_OK') && ~contains(payload.message,'detective_action'));
+        reply = struct('answer','DETECTIVE_OK');
+    end
+end
+
+function testCohere()
+round = 0;
+budget = detecdivui.AssistantIntent.defaultBudget();
+[answer,draft] = detecdivui.AssistantCohere.chat('List channels','test-model','',budget,@dispatch,@send);
+assert(strcmp(answer,'The view contains BF.') && isempty(draft) && round==2);
+[answer,draft] = detecdivui.AssistantCohere.chat('Reply with DETECTIVE_OK.','test-model','',budget,[],@send);
+assert(strcmp(answer,'DETECTIVE_OK') && isempty(draft) && round==3);
+
+    function result = send(payload)
+        round = round + 1;
+        assert(strcmp(payload.model,'test-model') && payload.max_tokens==budget.outputTokens);
+        assert(strcmp(payload.messages{1}.role,'system') && strcmp(payload.messages{2}.role,'user'));
+        switch round
+            case 1
+                assert(strcmp(payload.tools{1}.function.name,'detective'));
+                result = jsondecode(['{"finish_reason":"TOOL_CALL","message":{"content":null,"tool_calls":' ...
+                    '[{"id":"call_1","type":"function","function":{"name":"detective",' ...
+                    '"arguments":"{\"action\":\"list_channels\",\"argument\":\"\"}"}}]}}']);
+            case 2
+                assert(strcmp(payload.messages{3}.tool_calls{1}.id,'call_1'));
+                tool = payload.messages{4};
+                assert(strcmp(tool.role,'tool') && strcmp(tool.tool_call_id,'call_1'));
+                assert(contains(tool.content{1}.document.data,'1. BF'));
+                result = textReply('The view contains BF.');
+            case 3
+                assert(numel(payload.messages)==2 && ~isfield(payload,'tools'));
+                result = textReply('DETECTIVE_OK');
+        end
+    end
+    function result = dispatch(action,argument)
+        assert(strcmp(action,'list_channels') && isempty(argument));
+        result = struct('message','1. BF','prepared',false);
+    end
+    function result = textReply(message)
+        result = struct('finish_reason','COMPLETE','message', ...
+            struct('content',struct('type','text','text',message)));
     end
 end
 

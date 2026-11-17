@@ -857,10 +857,12 @@ classdef Viewer < handle
         function target = assistantTarget(obj)
             session = obj.Session;
             target = [];
-            if isempty(session.Project) || ~isempty(session.Classifier) || session.Zone==0, return; end
+            if isempty(session.Project), return; end
             position = session.Position; zone = session.Zone;
+            roi = [];
+            if zone > 0, roi = session.Project.fov(position).roi(zone); end
             target = struct('session',session,'project',session.Project,'position',position,'zone',zone, ...
-                'roi',session.Project.fov(position).roi(zone));
+                'roi',roi);
         end
         function state = agentState(obj)
             % Snapshot in-memory metadata without requesting image data or contacting Hub.
@@ -902,14 +904,14 @@ classdef Viewer < handle
                 'activeClassifier',classifier,'classifiers',{classifiers}, ...
                 'pipeline',obj.Pipeline.agentSelection(),'runs',{num2cell(runs)});
         end
-        function result = runAssistantAction(obj,action,target,argument)
+        function [result,target] = runAssistantAction(obj,action,target,argument)
             if nargin<3, target = obj.assistantTarget(); end
             if nargin<4, argument = ''; end
             validateattributes(argument,{'char','string'},{'scalartext'});
             argument = strtrim(char(argument));
             result = struct('prepared',false,'validated',false,'report',struct(),'message','');
             if strcmp(action,'unsupported')
-                result.message = 'Try listing channels or processes, showing a channel, or preparing segmentation.';
+                result.message = 'Try listing FOVs, ROIs or channels, opening an image, or preparing segmentation.';
                 return;
             end
             definitions = detecdivui.AgentActions.assistant();
@@ -924,36 +926,54 @@ classdef Viewer < handle
                     result.message = detecdivui.AgentActions.processes(argument);
                     return;
                 case 'describe_view'
+                    obj.requireAssistantTarget(target);
                     frame = 'not loaded';
                     if obj.ImageRequested, frame = num2str(obj.Frame.Value); end
                     result.message = sprintf('FOV %d, ROI %d, frame %s, active channel %s.', ...
                         obj.Session.Position,obj.Session.Zone,frame,obj.activeLayer());
                     return;
                 case 'list_channels'
-                    assert(obj.ImageRequested && ~isempty(obj.DisplayModel) && ~isempty(obj.DisplayModel.Layers), ...
-                        'detecdivui:AssistantImage','Open an image to list its channels.');
-                    names = string({obj.DisplayModel.Layers.name});
-                    rows = string(1:numel(names)) + ". " + names;
-                    result.message = char(strjoin(rows,newline));
+                    obj.requireAssistantTarget(target);
+                    if isempty(argument)
+                        assert(obj.ImageRequested && strcmp(obj.CopyMenu.Enable,'on') && ...
+                            ~isempty(obj.DisplayModel) && ~isempty(obj.DisplayModel.Layers), ...
+                            'detecdivui:AssistantImage','Open an image to list its channels, or specify a FOV.');
+                        names = string({obj.DisplayModel.Layers.name});
+                    else
+                        position = obj.assistantFov(argument);
+                        names = string(obj.Session.Project.fov(position).channel);
+                    end
+                    if isempty(names)
+                        result.message = 'No channels in this FOV.';
+                    else
+                        names = reshape(names,1,[]);
+                        result.message = char(strjoin(string(1:numel(names)) + ". " + names,newline));
+                    end
+                    return;
+                case {'list_fovs','list_rois','show_fov','show_roi'}
+                    obj.requireAssistantTarget(target);
+                    [result.message,target] = obj.assistantNavigation(action,target,argument);
+                    return;
+                case 'show_channel'
+                    obj.requireAssistantImage(target);
+                    layers = obj.DisplayModel.Layers;
+                    index = obj.assistantChannel(argument,layers);
+                    obj.Channels.Value = index;
+                    obj.soloLayer();
+                    obj.requireAssistantTarget(target);
+                    assert(strcmp(obj.CopyMenu.Enable,'on'),'detecdivui:AssistantImage','%s',obj.Status.Text);
+                    obj.focusImage();
+                    result.message = sprintf('Showing only %s.',layers(index).name);
                     return;
             end
-            assert(~isempty(target),'detecdivui:AssistantTarget','Select a project ROI in Projects first.');
-            obj.requireAssistantTarget(target);
-            if ~obj.ImageRequested || strcmp(obj.CopyMenu.Enable,'off'), obj.loadCurrentImage(); end
-            obj.requireAssistantTarget(target);
-            assert(strcmp(obj.CopyMenu.Enable,'on'),'detecdivui:AssistantImage','%s',obj.Status.Text);
+            assert(~isempty(target) && target.zone>0 && isempty(target.session.Classifier), ...
+                'detecdivui:AssistantTarget','Select a project ROI in Projects first.');
+            obj.requireAssistantImage(target);
             layers = obj.DisplayModel.Layers;
             names = lower(strtrim(string({layers.name})));
             intensity = strcmp({layers.kind},'Intensity');
-            if strcmp(action,'show_channel') || ~isempty(argument)
+            if ~isempty(argument)
                 bf = obj.assistantChannel(argument,layers);
-                if strcmp(action,'show_channel')
-                    obj.Channels.Value = bf;
-                    obj.soloLayer();
-                    assert(strcmp(obj.CopyMenu.Enable,'on'),'detecdivui:AssistantImage','%s',obj.Status.Text);
-                    result.message = sprintf('Showing only %s.',layers(bf).name);
-                    return;
-                end
                 assert(intensity(bf),'detecdivui:AssistantChannel','Choose an intensity channel.');
             else
                 bf = find(intensity & names=="bf");
@@ -1774,16 +1794,119 @@ classdef Viewer < handle
         end
         function requireAssistantTarget(obj,target)
             assert(~obj.Closing && isequal(target,obj.assistantTarget()), ...
-                'detecdivui:AssistantTargetChanged','The active ROI changed. Send the request again.');
+                'detecdivui:AssistantTargetChanged','The active image changed. Send the request again.');
+        end
+        function requireAssistantImage(obj,target)
+            obj.requireAssistantTarget(target);
+            assert(~isempty(target) && target.position>0,'detecdivui:AssistantImage','Open a FOV or ROI first.');
+            if ~obj.ImageRequested || strcmp(obj.CopyMenu.Enable,'off'), obj.loadCurrentImage(); end
+            obj.requireAssistantTarget(target);
+            assert(strcmp(obj.CopyMenu.Enable,'on'),'detecdivui:AssistantImage','%s',obj.Status.Text);
+        end
+        function [message,target] = assistantNavigation(obj,action,target,argument)
+            session = obj.Session;
+            assert(~isempty(session.Project) && isempty(session.Classifier), ...
+                'detecdivui:AssistantProject','Open a project first.');
+            switch action
+                case 'list_fovs'
+                    [labels,~] = session.positionItems();
+                    message = strjoin(labels,newline);
+                    if isempty(labels), message = 'No FOVs in this project.'; end
+                    return;
+                case 'list_rois'
+                    position = obj.assistantFov(argument);
+                    [labels,~] = session.zoneItems(position);
+                    message = strjoin(labels,newline);
+                    if isempty(labels), message = sprintf('No ROIs in FOV %d.',position); end
+                    return;
+                case 'show_fov'
+                    assert(~isempty(argument),'detecdivui:AssistantFOV','Specify the FOV to open.');
+                    position = obj.assistantFov(argument);
+                    zone = 0;
+                case 'show_roi'
+                    [position,zone] = obj.assistantRoi(argument);
+            end
+            assert(~obj.DrawingROI,'detecdivui:AssistantImage','Finish the current ROI drawing before changing images.');
+            obj.selectBrowserLocation(obj.ActiveProject,position,zone);
+            assert(~obj.Closing && isequal(obj.Session,session) && ...
+                session.Position==position && session.Zone==zone, ...
+                'detecdivui:AssistantTargetChanged','The active image changed. Send the request again.');
+            target = obj.assistantTarget();
+            obj.focusImage();
+            if strcmp(obj.CopyMenu.Enable,'on')
+                message = ['Showing ' session.breadcrumb() '.'];
+            else
+                message = sprintf('Selected %s. Image unavailable. %s',session.breadcrumb(),obj.Status.Text);
+            end
+        end
+        function position = assistantFov(obj,argument)
+            session = obj.Session;
+            assert(~isempty(session.Project) && isempty(session.Classifier), ...
+                'detecdivui:AssistantProject','Open a project first.');
+            if isempty(argument)
+                position = session.Position;
+                assert(position>0,'detecdivui:AssistantFOV','Specify a FOV by name or index.');
+                return;
+            end
+            [labels,indices] = session.positionItems();
+            ids = arrayfun(@(k)char(string(session.Project.fov(k).id)),indices,'UniformOutput',false);
+            position = obj.assistantMatches(argument,labels,indices,ids);
+            assert(isscalar(position),'detecdivui:AssistantFOV', ...
+                'Choose one FOV by name or index. Use List FOVs to see the available positions.');
+        end
+        function [position,zone] = assistantRoi(obj,argument)
+            parts = split(string(argument)," / ");
+            assert(numel(parts)<=2 && all(strlength(strtrim(parts))>0), ...
+                'detecdivui:AssistantROI','Specify a ROI name or index, or use "FOV / ROI".');
+            session = obj.Session;
+            position = session.Position;
+            query = char(strtrim(parts(end)));
+            if numel(parts)==2
+                position = obj.assistantFov(char(strtrim(parts(1))));
+            end
+            zone = [];
+            if position>0, zone = obj.assistantRoiMatches(position,query); end
+            if isempty(zone) && numel(parts)==1 && isempty(regexp(query,'^[0-9]+$','once'))
+                [~,positions] = session.positionItems();
+                for other = positions(positions~=position)
+                    matches = obj.assistantRoiMatches(other,query);
+                    if isempty(matches), continue; end
+                    assert(isempty(zone) && isscalar(matches),'detecdivui:AssistantROI', ...
+                        'This ROI name matches more than one ROI. Specify "FOV / ROI".');
+                    zone = matches;
+                    foundPosition = other;
+                end
+                if ~isempty(zone), position = foundPosition; end
+            end
+            assert(isscalar(zone),'detecdivui:AssistantROI', ...
+                'Choose one ROI by name or index. Use List ROIs or specify "FOV / ROI".');
+        end
+        function indices = assistantRoiMatches(obj,position,query)
+            [labels,indices] = obj.Session.zoneItems(position);
+            rois = obj.Session.Project.fov(position).roi;
+            ids = arrayfun(@(k)char(string(rois(k).id)),indices,'UniformOutput',false);
+            indices = obj.assistantMatches(query,labels,indices,ids);
+        end
+        function matches = assistantMatches(~,query,labels,indices,ids)
+            query = regexprep(query,'^(FOV|ROI)\s+(\d+)$','$2','ignorecase');
+            if ~isempty(regexp(query,'^[0-9]+$','once'))
+                matches = indices(indices==str2double(query));
+                return;
+            end
+            matches = indices(strcmp(labels,query) | strcmp(ids,query));
+            if isempty(matches)
+                matches = indices(strcmpi(labels,query) | strcmpi(ids,query));
+            end
         end
         function index = assistantChannel(~,argument,layers)
             index = find(strcmp({layers.name},argument));
+            if isempty(index), index = find(strcmpi({layers.name},argument)); end
             if isempty(index) && ~isempty(regexp(argument,'^[1-9][0-9]*$','once'))
                 row = str2double(argument);
                 if row<=numel(layers), index = row; end
             end
             assert(isscalar(index),'detecdivui:AssistantChannel', ...
-                'Choose an existing channel by exact name or display row. Ask the assistant to list channels.');
+                'Choose one channel by name or display row. Ask the assistant to list channels.');
         end
         function message = showAssistantContours(obj,bf,layers)
             obj.cancelPreview();

@@ -48,18 +48,24 @@ its workspace. It does not sign in to Codex or create a cloud connection.
   includes the displayed frame, available viewer layers, open classifiers,
   selected template or run, and cached project runs. Layer and frame
   information reflects the loaded view. The snapshot uses in-memory metadata.
-- Use `catalog` for Assistant action IDs and workflow intents. Assistant
-  actions can be called with `assist ACTION_ID` and act on the active project
-  ROI when they change the display or prepare segmentation. Use
-  `assist show_channel 1` to show only the first display row, or pass an exact
-  channel name. `assist list_channels` lists the rows in the current view.
-  An explicit channel also works with `assist prepare_segmentation CHANNEL`.
+- Use `catalog` for Assistant action IDs and workflow intents. Use
+  `assist list_fovs` and `assist list_rois 2` to discover image targets in the
+  active project. `assist show_fov 2` opens the full FOV, and
+  `assist show_roi "2 / 7"` opens ROI 7 in FOV 2. Use the index or the name
+  shown by the corresponding listing.
+- `assist show_channel 1` displays only the first channel of the current image.
+  A channel name works as well. `assist list_channels` lists the current
+  display rows, and `assist list_channels 2` reads the raw channel names for
+  FOV 2 without changing the view. Use `assist prepare_segmentation CHANNEL`
+  to prepare a draft for the active project ROI.
   Segmentation preparation produces a draft and a dry-run report. The
   workflow intents list the roles and candidate packages used by the Pipeline
   planner. Choose those intents from **Process** in Detective.
 
-The Assistant chat accepts requests such as “Show only channel 1,” “List
-processes,” and “Describe CellposeSAM.” The last two read from the workflow and
+The Assistant chat accepts requests such as “Show FOV 2,” “Open ROI 7 in FOV 2,”
+“Show only channel 1,” “List processes,” and “Describe CellposeSAM.”
+Remote providers can open a FOV or ROI and select its channel in one request.
+Process queries read from the workflow and
 module catalogues and also work through `assist list_processes` and
 `assist describe_process cellposesam`. The chat sends a typed action with one
 optional argument. Detective resolves the argument against the active view or

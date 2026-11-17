@@ -23,8 +23,8 @@ classdef AssistantIntent
             schema = struct('type','object','properties',struct('action',property,'argument',argumentProperty), ...
                 'required',{{'action','argument'}},'additionalProperties',false);
             instructions = ['Use the active view. Channel arguments are exact names or 1-based display rows as strings. ' ...
-                'Preserve explicit channels. For describe_process use the workflow/module name or ID. ' ...
-                'Otherwise use null. Use unsupported for other targets, launch, or edits.'];
+                'Use "FOV / ROI" for a scoped ROI and names or indices for FOVs. ' ...
+                'For describe_process use its name or ID. Use null when no argument applies. Use unsupported for launch or edits.'];
             if nargin >= 4 && (state.roi == 0 || ~isempty(state.activeClassifier))
                 instructions = [instructions ' No project ROI is selected.'];
             end
@@ -70,13 +70,16 @@ classdef AssistantIntent
             argument = '';
             if ~unsupported
                 channel = regexp(strtrim(request.prompt), ...
-                    '^(?:show|display|affiche)\s+(?:(?:only|uniquement)\s+)?(?:(?:the|le)\s+)?(?:channel|canal|layer|calque)\s+([\w.-]+)\s*[.!?]?$', ...
+                    '^(?:show|display|affiche)\s+(?:(?:only|uniquement)\s+)?(?:(?:the|le)\s+)?(?:channel|canal|layer|calque)\s+(.+?)\s*[!?]?$', ...
                     'tokens','once','ignorecase');
                 process = regexp(strtrim(request.prompt), ...
                     '^(?:describe|décris|decris|explique)\s+(?:(?:the|le|la|module|workflow|processus)\s+)*(.+?)\s*[.!?]?$', ...
                     'tokens','once','ignorecase');
+                [navigation,location] = detecdivui.AssistantIntent.navigation(request.prompt);
                 if ~isempty(channel)
-                    action = 'show_channel'; argument = channel{1};
+                    action = 'show_channel'; argument = regexprep(strtrim(channel{1}),'\.$','');
+                elseif ~isempty(navigation)
+                    action = navigation; argument = location;
                 elseif ~isempty(regexp(prompt,'^(list|liste|quels sont).*(channels|canaux|calques|layers)','once'))
                     action = 'list_channels';
                 elseif ~isempty(regexp(prompt,'^(list|liste|quels sont).*(process|modules|workflows)','once'))
@@ -95,6 +98,43 @@ classdef AssistantIntent
         end
     end
     methods (Static,Access=private)
+        function [action,argument] = navigation(prompt)
+            action = ''; argument = '';
+            prompt = strtrim(regexprep(strtrim(prompt),'[.!?]$',''));
+            show = '^(?:show|open|display|affiche|ouvre)\s+(?:(?:the|le|la)\s+)?';
+            list = '^(?:list|liste|quels? sont|quelles sont)\s+(?:(?:the|les)\s+)?';
+            inFov = '\s+(?:in|of|from|du|dans|de)\s+(?:(?:the|le|la)\s+)?fov\s+(.+)$';
+            tokens = regexp(prompt,[show 'roi\s+(.+)$'],'tokens','once','ignorecase');
+            if ~isempty(tokens)
+                action = 'show_roi'; argument = tokens{1};
+                scoped = regexp(argument,['^(.+?)' inFov],'tokens','once','ignorecase');
+                if ~isempty(scoped), argument = [scoped{2} ' / ' scoped{1}]; end
+                return;
+            end
+            tokens = regexp(prompt,[show 'fov\s+(.+)$'],'tokens','once','ignorecase');
+            if ~isempty(tokens)
+                action = 'show_fov'; argument = tokens{1};
+                return;
+            end
+            if ~isempty(regexp(prompt,[list 'fovs?$'],'once','ignorecase'))
+                action = 'list_fovs';
+                return;
+            end
+            if ~isempty(regexp(prompt,[list 'rois?$'],'once','ignorecase'))
+                action = 'list_rois';
+                return;
+            end
+            tokens = regexp(prompt,[list 'rois?' inFov],'tokens','once','ignorecase');
+            if ~isempty(tokens)
+                action = 'list_rois'; argument = tokens{1};
+                return;
+            end
+            tokens = regexp(prompt,[list '(?:(?:les )?noms de(?:s)?\s+)?(?:channels?|canaux|calques)' inFov], ...
+                'tokens','once','ignorecase');
+            if ~isempty(tokens)
+                action = 'list_channels'; argument = tokens{1};
+            end
+        end
         function valid = positiveInteger(value)
             valid = isnumeric(value) && isscalar(value) && isreal(value) && isfinite(value) && ...
                 value>0 && value==fix(value);
