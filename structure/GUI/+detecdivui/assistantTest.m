@@ -204,10 +204,11 @@ assert(strcmp(answer,'The view contains BF.') && isempty(draft) && round==2);
         assert(strcmp(payload.mode,'chat') && contains(payload.message,'List channels'));
         round = round+1;
         if round==1
-            answer = '{"detective_action":{"action":"list_channels","argument":null}}';
+            answer = ['<think>Hidden reasoning.</think>' newline ...
+                '{"detective_action":{"action":"list_channels","argument":null}}'];
         else
             assert(contains(payload.message,'1. BF'));
-            answer = 'The view contains BF.';
+            answer = ['<think>Hidden reasoning.</think>' newline 'The view contains BF.'];
         end
         reply = struct('answer',answer,'model','Qwen-test');
     end

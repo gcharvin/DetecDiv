@@ -75,6 +75,10 @@ classdef AssistantHub
                 end
             end
             answer = strtrim(char(string(reply.answer)));
+            % Some Qwen chat templates return a reasoning block in the answer field.
+            answer = regexprep(answer,'(?s)^<think>.*?</think>\s*','');
+            assert(~startsWith(answer,'<think>'), ...
+                'detecdivui:AssistantHubIncomplete','Qwen returned no final answer.');
             output = struct('type','message','content',struct('type','output_text','text',answer));
             if allowAction && startsWith(answer,'{')
                 proposal = [];
