@@ -16,6 +16,7 @@ def main():
     commands.add_parser("catalog")
     assist = commands.add_parser("assist")
     assist.add_argument("action")
+    assist.add_argument("argument", nargs="?")
     select = commands.add_parser("select")
     select.add_argument("project", type=int)
     select.add_argument("fov", type=int)
@@ -45,6 +46,8 @@ def main():
             values = [float(args.project), float(args.fov), float(args.roi)]
         elif args.command == "assist":
             values = [args.action]
+            if args.argument is not None:
+                values.append(args.argument)
         output = io.StringIO()
         result = engine.detecdiv_agent_bridge_json(
             args.viewer, args.command, *values, stdout=output, stderr=output

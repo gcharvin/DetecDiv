@@ -50,9 +50,20 @@ its workspace. It does not sign in to Codex or create a cloud connection.
   information reflects the loaded view. The snapshot uses in-memory metadata.
 - Use `catalog` for Assistant action IDs and workflow intents. Assistant
   actions can be called with `assist ACTION_ID` and act on the active project
-  ROI. Segmentation preparation produces a draft and a dry-run report. The
+  ROI when they change the display or prepare segmentation. Use
+  `assist show_channel 1` to show only the first display row, or pass an exact
+  channel name. `assist list_channels` lists the rows in the current view.
+  An explicit channel also works with `assist prepare_segmentation CHANNEL`.
+  Segmentation preparation produces a draft and a dry-run report. The
   workflow intents list the roles and candidate packages used by the Pipeline
   planner. Choose those intents from **Process** in Detective.
+
+The Assistant chat accepts requests such as “Show only channel 1,” “List
+processes,” and “Describe CellposeSAM.” The last two read from the workflow and
+module catalogues and also work through `assist list_processes` and
+`assist describe_process cellposesam`. The chat sends a typed action with one
+optional argument. Detective resolves the argument against the active view or
+the local catalogue.
 
 The embedded Assistant and the external bridge use `Viewer.agentState`,
 `detecdivui.AgentActions` and `Viewer.runAssistantAction`. The embedded

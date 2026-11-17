@@ -902,16 +902,41 @@ classdef Viewer < handle
                 'activeClassifier',classifier,'classifiers',{classifiers}, ...
                 'pipeline',obj.Pipeline.agentSelection(),'runs',{num2cell(runs)});
         end
-        function result = runAssistantAction(obj,action,target)
+        function result = runAssistantAction(obj,action,target,argument)
             if nargin<3, target = obj.assistantTarget(); end
+            if nargin<4, argument = ''; end
+            validateattributes(argument,{'char','string'},{'scalartext'});
+            argument = strtrim(char(argument));
             result = struct('prepared',false,'validated',false,'report',struct(),'message','');
             if strcmp(action,'unsupported')
-                result.message = 'Try showing BF and contours or preparing segmentation for the active ROI.';
+                result.message = 'Try listing channels or processes, showing a channel, or preparing segmentation.';
                 return;
             end
             definitions = detecdivui.AgentActions.assistant();
             assert(any(strcmp(action,{definitions.id})), ...
                 'detecdivui:AssistantDecision','Unknown assistant action.');
+            switch action
+                case 'list_processes'
+                    result.message = detecdivui.AgentActions.processes('');
+                    return;
+                case 'describe_process'
+                    assert(~isempty(argument),'detecdivui:AssistantProcess','Provide a workflow or module name.');
+                    result.message = detecdivui.AgentActions.processes(argument);
+                    return;
+                case 'describe_view'
+                    frame = 'not loaded';
+                    if obj.ImageRequested, frame = num2str(obj.Frame.Value); end
+                    result.message = sprintf('FOV %d, ROI %d, frame %s, active channel %s.', ...
+                        obj.Session.Position,obj.Session.Zone,frame,obj.activeLayer());
+                    return;
+                case 'list_channels'
+                    assert(obj.ImageRequested && ~isempty(obj.DisplayModel) && ~isempty(obj.DisplayModel.Layers), ...
+                        'detecdivui:AssistantImage','Open an image to list its channels.');
+                    names = string({obj.DisplayModel.Layers.name});
+                    rows = string(1:numel(names)) + ". " + names;
+                    result.message = char(strjoin(rows,newline));
+                    return;
+            end
             assert(~isempty(target),'detecdivui:AssistantTarget','Select a project ROI in Projects first.');
             obj.requireAssistantTarget(target);
             if ~obj.ImageRequested || strcmp(obj.CopyMenu.Enable,'off'), obj.loadCurrentImage(); end
@@ -920,13 +945,25 @@ classdef Viewer < handle
             layers = obj.DisplayModel.Layers;
             names = lower(strtrim(string({layers.name})));
             intensity = strcmp({layers.kind},'Intensity');
-            bf = find(intensity & names=="bf");
-            if isempty(bf)
-                bf = find(intensity & ismember(names,["brightfield","bright field","bright-field", ...
-                    "phase","phase contrast","phase-contrast"]));
+            if strcmp(action,'show_channel') || ~isempty(argument)
+                bf = obj.assistantChannel(argument,layers);
+                if strcmp(action,'show_channel')
+                    obj.Channels.Value = bf;
+                    obj.soloLayer();
+                    assert(strcmp(obj.CopyMenu.Enable,'on'),'detecdivui:AssistantImage','%s',obj.Status.Text);
+                    result.message = sprintf('Showing only %s.',layers(bf).name);
+                    return;
+                end
+                assert(intensity(bf),'detecdivui:AssistantChannel','Choose an intensity channel.');
+            else
+                bf = find(intensity & names=="bf");
+                if isempty(bf)
+                    bf = find(intensity & ismember(names,["brightfield","bright field","bright-field", ...
+                        "phase","phase contrast","phase-contrast"]));
+                end
+                assert(isscalar(bf),'detecdivui:AssistantBF', ...
+                    'Specify the intensity channel by name or display row. Ask the assistant to list channels.');
             end
-            assert(isscalar(bf),'detecdivui:AssistantBF', ...
-                'The active ROI needs one identifiable BF or phase-contrast intensity channel.');
             channel = layers(bf).name;
             messages = {};
             if ~strcmp(action,'prepare_segmentation')
@@ -1739,6 +1776,15 @@ classdef Viewer < handle
         function requireAssistantTarget(obj,target)
             assert(~obj.Closing && isequal(target,obj.assistantTarget()), ...
                 'detecdivui:AssistantTargetChanged','The active ROI changed. Send the request again.');
+        end
+        function index = assistantChannel(~,argument,layers)
+            index = find(strcmp({layers.name},argument));
+            if isempty(index) && ~isempty(regexp(argument,'^[1-9][0-9]*$','once'))
+                row = str2double(argument);
+                if row<=numel(layers), index = row; end
+            end
+            assert(isscalar(index),'detecdivui:AssistantChannel', ...
+                'Choose an existing channel by exact name or display row. Ask the assistant to list channels.');
         end
         function message = showAssistantContours(obj,bf,layers)
             obj.cancelPreview();
@@ -3152,6 +3198,7 @@ classdef Viewer < handle
         end
         function soloLayer(obj)
             if ~obj.ImageRequested || isempty(obj.DisplayModel) || isempty(obj.DisplayModel.Layers), return; end
+            obj.cancelPreview();
             obj.DisplayModel.solo(obj.Channels.Value); obj.render();
         end
         function editLayer(obj,action)

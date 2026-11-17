@@ -20,8 +20,9 @@ switch char(action)
     case 'catalog'
         result = detecdivui.AgentActions.catalog();
     case 'assist'
-        assert(numel(varargin)==1,'Detective:BridgeArguments','Expected one assistant action ID.');
-        result = viewer.runAssistantAction(varargin{1});
+        assert(ismember(numel(varargin),[1 2]),'Detective:BridgeArguments', ...
+            'Expected an assistant action ID and an optional argument.');
+        result = viewer.runAssistantAction(varargin{1},viewer.assistantTarget(),varargin{2:end});
     case 'select'
         assert(numel(varargin)==3,'Detective:BridgeArguments','Expected project, FOV and ROI indices.');
         indices = [varargin{:}];
