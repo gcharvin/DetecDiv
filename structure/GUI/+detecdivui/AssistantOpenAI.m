@@ -35,7 +35,7 @@ classdef AssistantOpenAI
                     break;
                 end
                 if ~isfield(result,'status') || ~strcmp(result.status,'completed') || ~isfield(result,'output')
-                    message = 'OpenAI returned an incomplete response.';
+                    message = 'The model returned an incomplete response.';
                     break;
                 end
                 output = reshape(detecdivui.AssistantOpenAI.items(result.output),1,[]);
@@ -43,17 +43,17 @@ classdef AssistantOpenAI
                 if isempty(calls)
                     response = detecdivui.AssistantOpenAI.parseResponse(result);
                     message = response.json;
-                    if isempty(message), message = 'OpenAI returned no answer.'; end
+                    if isempty(message), message = 'The model returned no answer.'; end
                     return;
                 end
-                assert(isscalar(calls) && step<6,'detecdivui:AssistantDecision','OpenAI returned an unexpected tool call.');
+                assert(isscalar(calls) && step<6,'detecdivui:AssistantDecision','The model returned an unexpected tool call.');
                 call = calls{1};
                 try
                     args = jsondecode(call.arguments);
                     assert(strcmp(call.name,'detective') && isstruct(args) && isscalar(args) && ...
                         isequal(sort(fieldnames(args)),{'action';'argument'}) && ...
                         ischar(args.action) && any(strcmp(args.action,{actions.id})), ...
-                        'detecdivui:AssistantDecision','OpenAI returned an invalid tool call.');
+                        'detecdivui:AssistantDecision','The model returned an invalid tool call.');
                     if isequal(args.argument,[]), args.argument = ''; end
                     reply = dispatch(args.action,args.argument);
                     detail = reply.message;

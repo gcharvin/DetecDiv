@@ -15,6 +15,7 @@ reject(@()resolve(prompt,@(~)reply('{"action":"show_and_prepare","roi":2}')),'de
 reject(@()resolve(prompt,@(~)reply(repmat('x',1,257))),'detecdivui:AssistantOutputLimit');
 testOpenAIResponse(resolve,prompt);
 testOpenAITools();
+testHubQwen();
 
 folder = tempname; mkdir(folder); cleanupFiles = onCleanup(@()rmdir(folder,'s'));
 p = shallow(); p.io.path = folder; p.io.file = 'Assistant project'; p.fov.id = 'Position';
@@ -41,11 +42,17 @@ reject(@()v.runAssistantAction('show_and_prepare',prior),'detecdivui:AssistantTa
 r = p.fov.roi(2); pixels = r.image; metadata = r.display;
 original = pipeline(); original.strid = 'Original'; v.Pipeline.addTemplate(original);
 panel = v.widgetFigure('Assistant');
-input = findall(panel,'Tag','assistant-prompt'); input.Value = prompt;
-send = findall(panel,'Tag','assistant-send'); send.ButtonPushedFcn(send,[]);
+stop(timerfindall('Tag','DetecDivDockMenu'));
+v.Host.show(); v.Host.focusWidget('Assistant');
+windows = matlab.internal.webwindowmanager.instance.windowList;
+window = windows(arrayfun(@(w)contains(w.URL,v.Host.App.Tag),windows));
+assert(isscalar(window));
+sendChat(window,prompt,true);
+waitForReply(v,prompt);
 result = v.Assistant.LastResult;
 transcript = findall(panel,'Tag','assistant-transcript');
-assert(~isempty(result) && result.prepared && result.validated,strjoin(transcript.Value,newline));
+assert(~isempty(result) && result.prepared && result.validated,jsonencode(transcript.Data));
+assert(isequal(cellfun(@(item)item.role,transcript.Data.messages,'UniformOutput',false),{'user','assistant'}));
 assert(strcmp(v.activeLayer(),'BF') && isequal([v.DisplayModel.Layers.visible],[true false true]));
 assert(strcmp(v.DisplayModel.labelStyle(3).mode,'Contours'));
 assert(v.Pipeline.Template~=original && isempty(original.nodes));
@@ -64,7 +71,9 @@ assert(v.Host.isWidgetVisible('Assistant') && isequaln(v.Assistant.LastResult,re
 v.Host.findCommand('Prepare Active ROI Segmentation').invoke();
 menuDraft = v.Pipeline.draftRun();
 assert(v.Pipeline.LastOK && isequal(menuDraft.ctx.sel.rois,2));
-input.Value = 'affiche uniquement le channel 2'; send.ButtonPushedFcn(send,[]);
+channelPrompt = 'affiche uniquement le channel 2';
+sendChat(window,channelPrompt,false);
+waitForReply(v,channelPrompt);
 assert(strcmp(v.activeLayer(),'channel001_z001'));
 assert(isequal([v.DisplayModel.Layers.visible],[false true false]));
 channels = v.runAssistantAction('list_channels');
@@ -84,20 +93,127 @@ settingsWindow = findall(groot,'Tag','assistant-settings-window');
 assert(isscalar(settingsWindow));
 modelField = findall(settingsWindow,'Tag','assistant-settings-model');
 assert(strcmp(modelField.Value,'gpt-6.1-terra'));
-providerField = findall(settingsWindow,'Tag','assistant-settings-provider');
-providerField.Value = 'OpenAI';
-keyField = findall(settingsWindow,'Tag','assistant-settings-key');
-keyField.Value = 'test-key';
+keyButton = findall(settingsWindow,'Tag','assistant-settings-key');
+assert(isa(keyButton,'matlab.ui.control.Button'));
+previous = getpref('DetecDivUI','AssistantSettings',[]);
+hadPreference = ispref('DetecDivUI','AssistantSettings');
+cleanupPreferences = onCleanup(@()restorePreference(hadPreference,previous));
+modelField.Value = 'test-persisted-model';
+inputBudget = findall(settingsWindow,'Tag','assistant-settings-input-budget');
+inputBudget.Value = 6144;
 applyButton = findall(settingsWindow,'Tag','assistant-settings-apply');
 applyButton.ButtonPushedFcn(applyButton,[]);
 assert(~isgraphics(settingsWindow));
-providerLabel = findall(panel,'Tag','assistant-provider-label');
-assert(startsWith(providerLabel.Text,'OpenAI'));
+saved = getpref('DetecDivUI','AssistantSettings');
+assert(isequal(saved,struct('provider','Simulated','model','test-persisted-model', ...
+    'budget',struct('inputTokens',6144,'outputTokens',100))));
+saved.provider = 'OpenAI';
+setpref('DetecDivUI','AssistantSettings',saved);
+newPanel = uifigure('Visible','off');
+cleanupPanel = onCleanup(@()delete(newPanel));
+restored = detecdivui.AssistantWidget(newPanel,v,mock,detecdivui.AssistantIntent.defaultBudget());
+cleanupRestored = onCleanup(@()delete(restored));
+providerLabel = findall(newPanel,'Tag','assistant-provider-label');
+assert(strcmp(providerLabel.Text,'OpenAI · test-persisted-model'));
+settingsButton = findall(newPanel,'Tag','assistant-settings');
+settingsButton.ButtonPushedFcn(settingsButton,[]);
+settingsWindow = findall(groot,'Tag','assistant-settings-window');
+inputBudget = findall(settingsWindow,'Tag','assistant-settings-input-budget');
+assert(inputBudget.Value==6144);
 delete(v);
 disp('Assistant test passed.');
 
     function selectROI(index)
         v.selectAgentLocation([1 1 index]);
+    end
+end
+
+function sendChat(window,prompt,withEnter)
+source = ['const field=doc.getElementById("prompt"); if(!doc.querySelector("form[data-ready]"))return null;' ...
+    'field.focus();field.value=' jsonencode(prompt) ';'];
+if withEnter
+    source = [source 'field.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));'];
+else
+    source = [source 'doc.querySelector("form button").click();'];
+end
+script = ['(()=>{const frame=Array.from(document.querySelectorAll("iframe")).find(f=>f.src.includes("/assistantChat.html"));' ...
+    'if(!frame||!frame.contentDocument)return null;const doc=frame.contentDocument;' source ...
+    'const user=[...doc.querySelectorAll(".user")].at(-1);' ...
+    'return !!user&&user.textContent===' jsonencode(prompt) ...
+    '&&frame.contentWindow.getComputedStyle(user).alignSelf==="flex-end"&&!!doc.querySelector(".pending");})()'];
+started = tic;
+while true
+    result = jsondecode(window.executeJS(script,5));
+    if ~isempty(result)
+        assert(result,'The composer did not immediately show the submitted message on the right.');
+        return;
+    end
+    assert(toc(started)<15,'The chat document did not load.');
+    pause(.2); drawnow;
+end
+end
+
+function waitForReply(viewer,prompt)
+started = tic;
+transcript = findall(viewer.widgetFigure('Assistant'),'Tag','assistant-transcript');
+while true
+    drawnow;
+    data = transcript.Data;
+    if isfield(data,'busy') && ~data.busy && numel(data.messages)>=2 && ...
+            strcmp(data.messages{end}.role,'assistant') && strcmp(data.messages{end-1}.text,prompt)
+        return;
+    end
+    assert(toc(started)<15,'The Assistant reply did not arrive.');
+    pause(.1);
+end
+end
+
+function restorePreference(hadPreference,previous)
+if hadPreference
+    setpref('DetecDivUI','AssistantSettings',previous);
+else
+    rmpref('DetecDivUI','AssistantSettings');
+end
+end
+
+function testHubQwen()
+hub = struct('timeout',20);
+running = true;
+status = detecdivui.AssistantHub.status(hub,@statusRequest);
+assert(status.connected && status.ready && strcmp(status.model,'Qwen-test'));
+status = detecdivui.AssistantHub.status(hub,@unauthorized);
+assert(~status.connected && ~status.ready);
+running = false;
+status = detecdivui.AssistantHub.status(hub,@statusRequest);
+assert(status.connected && ~status.ready);
+round = 0;
+[answer,draft] = detecdivui.AssistantHub.chat('List channels',hub, ...
+    detecdivui.AssistantIntent.defaultBudget(),@dispatch,@chatRequest);
+assert(strcmp(answer,'The view contains BF.') && isempty(draft) && round==2);
+
+    function reply = statusRequest(method,path,~,settings)
+        assert(strcmp(method,'GET') && strcmp(path,'/assistant/status') && settings.timeout<=8);
+        reply = struct('enabled',true,'configured',true,'running',running, ...
+            'desired_state','running','control_pending',false,'model','Qwen-test','message','Qwen status');
+    end
+    function reply = unauthorized(varargin)
+        error('detecdiv_hub_request:HTTP401','Unauthorized');
+    end
+    function reply = chatRequest(method,path,payload,settings)
+        assert(strcmp(method,'POST') && strcmp(path,'/assistant/chat') && settings.timeout>=120);
+        assert(strcmp(payload.mode,'chat') && contains(payload.message,'List channels'));
+        round = round+1;
+        if round==1
+            answer = '{"detective_action":{"action":"list_channels","argument":null}}';
+        else
+            assert(contains(payload.message,'1. BF'));
+            answer = 'The view contains BF.';
+        end
+        reply = struct('answer',answer,'model','Qwen-test');
+    end
+    function result = dispatch(action,argument)
+        assert(strcmp(action,'list_channels') && isempty(argument));
+        result = struct('message','1. BF','prepared',false);
     end
 end
 

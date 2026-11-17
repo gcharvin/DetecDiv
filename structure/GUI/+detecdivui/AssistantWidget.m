@@ -5,8 +5,8 @@ classdef AssistantWidget < handle
     properties (Access=private)
         Grid
         Transcript
-        Input
-        Send
+        Messages = struct('role',{},'text',{})
+        ExampleRevision = 0
         Pipeline
         ProviderLabel
         Viewer
@@ -14,35 +14,39 @@ classdef AssistantWidget < handle
         Budget
         Busy = false
         SettingsWindow = []
-        Settings = struct('provider','Simulated','model','gpt-6.1-terra','key','')
+        Settings = struct('provider','Simulated','model','gpt-6.1-terra')
+    end
+    properties (Constant,Access=private)
+        PreferenceGroup = 'DetecDivUI'
+        PreferenceName = 'AssistantSettings'
+        OpenAISecret = 'DetecDivUI/OpenAIAPIKey'
+        HubProvider = 'Qwen (Detective Hub)'
     end
     methods
         function obj = AssistantWidget(parent,viewer,provider,budget)
             obj.Viewer = viewer;
             obj.Provider = provider;
             obj.Budget = budget;
-            obj.Grid = uigridlayout(parent,[4 3],'RowHeight',{'1x',26,26,26}, ...
-                'ColumnWidth',{'1x','fit','fit'},'Padding',[8 8 8 8]);
-            intro = {'Try “List channels”, “Show only channel 1” or “List processes”.'};
-            obj.Transcript = uitextarea(obj.Grid,'Editable','off','Tag','assistant-transcript','Value',intro);
-            obj.Transcript.Layout.Row = 1; obj.Transcript.Layout.Column = [1 3];
-            obj.Input = uieditfield(obj.Grid,'text','Tag','assistant-prompt');
-            obj.Input.Layout.Row = 2; obj.Input.Layout.Column = [1 2];
-            obj.Send = uibutton(obj.Grid,'Text','Send','Tag','assistant-send', ...
-                'ButtonPushedFcn',@(~,~)obj.submit());
-            obj.Send.Layout.Row = 2; obj.Send.Layout.Column = 3;
+            if isequal(provider,@detecdivui.AssistantIntent.mock)
+                obj.restoreSettings();
+            end
+            obj.Grid = uigridlayout(parent,[3 2],'RowHeight',{'1x',26,26}, ...
+                'ColumnWidth',{'1x','fit'},'Padding',[8 8 8 8]);
+            html = fullfile(fileparts(mfilename('fullpath')),'assistantChat.html');
+            obj.Transcript = uihtml(obj.Grid,'HTMLSource',html,'Tag','assistant-transcript', ...
+                'DataChangedFcn',@(~,event)obj.receive(event.Data));
+            obj.Transcript.Layout.Row = 1; obj.Transcript.Layout.Column = [1 2];
+            obj.renderChat();
             example = uibutton(obj.Grid,'Text','Use Example','ButtonPushedFcn',@(~,~)obj.useExample());
-            example.Layout.Row = 3; example.Layout.Column = 1;
+            example.Layout.Row = 2; example.Layout.Column = 1;
             obj.Pipeline = uibutton(obj.Grid,'Text','Open Pipeline','Enable','off', ...
                 'ButtonPushedFcn',@(~,~)obj.openPipeline());
-            obj.Pipeline.Layout.Row = 3; obj.Pipeline.Layout.Column = [2 3];
+            obj.Pipeline.Layout.Row = 2; obj.Pipeline.Layout.Column = 2;
             settingsButton = uibutton(obj.Grid,'Text','Settings...','Tag','assistant-settings', ...
                 'ButtonPushedFcn',@(~,~)obj.showSettings());
-            settingsButton.Layout.Row = 4; settingsButton.Layout.Column = [2 3];
-            providerText = 'Simulated provider';
-            if ~isequal(provider,@detecdivui.AssistantIntent.mock), providerText = 'Custom provider'; end
-            obj.ProviderLabel = uilabel(obj.Grid,'Text',providerText,'Tag','assistant-provider-label');
-            obj.ProviderLabel.Layout.Row = 4; obj.ProviderLabel.Layout.Column = 1;
+            settingsButton.Layout.Row = 3; settingsButton.Layout.Column = 2;
+            obj.ProviderLabel = uilabel(obj.Grid,'Text',obj.providerText(),'Tag','assistant-provider-label');
+            obj.ProviderLabel.Layout.Row = 3; obj.ProviderLabel.Layout.Column = 1;
         end
         function delete(obj)
             if isgraphics(obj.SettingsWindow), delete(obj.SettingsWindow); end
@@ -50,66 +54,180 @@ classdef AssistantWidget < handle
         end
     end
     methods (Access=private)
+        function restoreSettings(obj)
+            saved = getpref(obj.PreferenceGroup,obj.PreferenceName,struct());
+            if ~isstruct(saved) || ~isscalar(saved) || ~all(isfield(saved,{'provider','model','budget'}))
+                return;
+            end
+            if ischar(saved.provider) && any(strcmp(saved.provider,{'Simulated','OpenAI',obj.HubProvider})) && ...
+                    ischar(saved.model) && isrow(saved.model) && ~isempty(strtrim(saved.model)) && ...
+                    detecdivui.AssistantIntent.validBudget(saved.budget)
+                obj.Settings = struct('provider',saved.provider,'model',saved.model);
+                obj.Budget = saved.budget;
+            end
+        end
+        function label = providerText(obj)
+            if strcmp(obj.Settings.provider,'OpenAI')
+                label = ['OpenAI · ' obj.Settings.model];
+            elseif strcmp(obj.Settings.provider,obj.HubProvider)
+                label = obj.HubProvider;
+            elseif isequal(obj.Provider,@detecdivui.AssistantIntent.mock)
+                label = 'Simulated provider';
+            else
+                label = 'Custom provider';
+            end
+        end
+        function label = keyButtonText(obj)
+            label = 'Set API Key...';
+            if isSecret(obj.OpenAISecret), label = 'Replace Saved Key...'; end
+        end
+        function setKey(obj,button,window)
+            try
+                setSecret(obj.OpenAISecret,Overwrite=true);
+                if isgraphics(button), button.Text = obj.keyButtonText(); end
+            catch
+                if isgraphics(window)
+                    uialert(window,'The MATLAB vault could not save the key.','OpenAI API Key');
+                end
+            end
+        end
         function showSettings(obj)
             if isgraphics(obj.SettingsWindow), figure(obj.SettingsWindow); return; end
-            window = uifigure('Name','Assistant Settings','Position',[200 200 460 300], ...
+            window = uifigure('Name','Assistant Settings','Position',[200 200 520 330], ...
                 'Tag','assistant-settings-window');
             obj.SettingsWindow = window;
-            grid = uigridlayout(window,[6 2],'RowHeight',{28,28,28,28,28,32}, ...
+            grid = uigridlayout(window,[8 2],'RowHeight',{28,28,28,28,28,34,32,32}, ...
                 'ColumnWidth',{135,'1x'},'Padding',[12 12 12 12]);
             uilabel(grid,'Text','Provider');
-            provider = uidropdown(grid,'Items',{'Simulated','OpenAI'},'Value',obj.Settings.provider, ...
+            provider = uidropdown(grid,'Items',{'Simulated','OpenAI',obj.HubProvider},'Value',obj.Settings.provider, ...
                 'Tag','assistant-settings-provider');
-            uilabel(grid,'Text','Model');
+            uilabel(grid,'Text','OpenAI model');
             model = uieditfield(grid,'text','Value',obj.Settings.model,'Tag','assistant-settings-model');
             uilabel(grid,'Text','OpenAI API key');
-            key = uieditfield(grid,'text','Value',obj.Settings.key,'Tag','assistant-settings-key');
+            keyButton = uibutton(grid,'Text',obj.keyButtonText(),'Tag','assistant-settings-key', ...
+                'Tooltip','Open the MATLAB vault prompt. Saving there takes effect immediately.', ...
+                'ButtonPushedFcn',@(button,~)obj.setKey(button,window));
             uilabel(grid,'Text','Input budget');
             input = uieditfield(grid,'numeric','Value',obj.Budget.inputTokens,'Limits',[1 Inf], ...
-                'RoundFractionalValues','on');
+                'RoundFractionalValues','on','Tag','assistant-settings-input-budget');
             uilabel(grid,'Text','Output budget');
             output = uieditfield(grid,'numeric','Value',obj.Budget.outputTokens,'Limits',[1 Inf], ...
-                'RoundFractionalValues','on');
-            note = uilabel(grid,'Text','Key visible while editing', ...
-                'Tooltip','The key is stored in memory for this MATLAB session.');
-            note.Layout.Row = 6; note.Layout.Column = 1;
+                'RoundFractionalValues','on','Tag','assistant-settings-output-budget');
+            hubStatus = uilabel(grid,'Text','','WordWrap','on','Tag','assistant-hub-status');
+            hubStatus.Layout.Row = 6; hubStatus.Layout.Column = [1 2];
+            hubButton = uibutton(grid,'Text','Connect to Detective Hub…','Tag','assistant-hub-connect', ...
+                'ButtonPushedFcn',@(~,~)connectOrCheck());
+            hubButton.Layout.Row = 7; hubButton.Layout.Column = [1 2];
             button = uibutton(grid,'Text','Apply','Tag','assistant-settings-apply', ...
                 'ButtonPushedFcn',@(~,~)apply());
-            button.Layout.Row = 6; button.Layout.Column = 2;
-            function apply()
-                chosenModel = strtrim(model.Value); chosenKey = strtrim(key.Value);
-                if strcmp(provider.Value,'OpenAI') && (isempty(chosenModel) || isempty(chosenKey))
-                    uialert(window,'Enter an OpenAI model and API key.','Assistant Settings'); return;
-                end
-                obj.Settings = struct('provider',provider.Value,'model',chosenModel,'key',chosenKey);
-                obj.Budget = struct('inputTokens',input.Value,'outputTokens',output.Value);
-                if strcmp(provider.Value,'OpenAI')
-                    obj.ProviderLabel.Text = ['OpenAI · ' chosenModel];
+            button.Layout.Row = 8; button.Layout.Column = 2;
+            status = struct('connected',false,'ready',false);
+            provider.ValueChangedFcn = @(~,~)providerChanged();
+            providerChanged();
+
+            function providerChanged()
+                usingHub = strcmp(provider.Value,obj.HubProvider);
+                model.Enable = ~usingHub;
+                keyButton.Enable = ~usingHub;
+                hubStatus.Visible = usingHub;
+                hubButton.Visible = usingHub;
+                button.Enable = true;
+                if usingHub, checkHub(); end
+            end
+            function checkHub()
+                hubStatus.Text = 'Checking Detective Hub…';
+                hubButton.Enable = false;
+                button.Enable = false;
+                provider.Enable = false;
+                drawnow;
+                if ~isgraphics(window), return; end
+                status = detecdivui.AssistantHub.status(obj.Viewer.Hub.settings());
+                if ~isgraphics(window), return; end
+                hubStatus.Text = status.message;
+                if status.connected
+                    hubButton.Text = 'Check Qwen Again';
                 else
-                    obj.Provider = @detecdivui.AssistantIntent.mock;
-                    obj.ProviderLabel.Text = 'Simulated provider';
+                    hubButton.Text = 'Connect to Detective Hub…';
                 end
+                hubButton.Enable = true;
+                provider.Enable = true;
+                button.Enable = status.ready;
+            end
+            function connectOrCheck()
+                if ~status.connected
+                    obj.Viewer.Hub.connect(window);
+                end
+                if isgraphics(window), checkHub(); end
+            end
+            function apply()
+                if strcmp(provider.Value,obj.HubProvider) && ~status.ready, return; end
+                chosenModel = strtrim(model.Value);
+                if isempty(chosenModel)
+                    uialert(window,'Enter an OpenAI model.','Assistant Settings'); return;
+                end
+                if strcmp(provider.Value,'OpenAI') && ~isSecret(obj.OpenAISecret)
+                    uialert(window,'Use Set API Key to save your OpenAI key.','Assistant Settings'); return;
+                end
+                budget = struct('inputTokens',input.Value,'outputTokens',output.Value);
+                settings = struct('provider',provider.Value,'model',chosenModel);
+                saved = settings;
+                saved.budget = budget;
+                try
+                    setpref(obj.PreferenceGroup,obj.PreferenceName,saved);
+                catch
+                    uialert(window,'Detective could not save the assistant preferences.','Assistant Settings'); return;
+                end
+                obj.Settings = settings;
+                obj.Budget = budget;
+                if strcmp(settings.provider,'Simulated'), obj.Provider = @detecdivui.AssistantIntent.mock; end
+                obj.ProviderLabel.Text = obj.providerText();
                 delete(window); obj.SettingsWindow = [];
             end
         end
         function useExample(obj)
-            obj.Input.Value = detecdivui.AssistantIntent.example();
+            if obj.Busy, return; end
+            obj.ExampleRevision = obj.ExampleRevision + 1;
+            obj.renderChat();
         end
         function openPipeline(obj)
             obj.Viewer.Host.focusWidget('Pipeline');
         end
-        function submit(obj)
-            if obj.Busy, return; end
-            obj.Busy = true; obj.Send.Enable = 'off';
+        function receive(obj,event)
+            if obj.Busy || ~isstruct(event) || ~isscalar(event) || ...
+                    ~all(isfield(event,{'event','prompt'})) || ~strcmp(event.event,'submit') || ...
+                    ~ischar(event.prompt) || ~isrow(event.prompt)
+                return;
+            end
+            prompt = strtrim(event.prompt);
+            if ~isempty(prompt), obj.submit(prompt); end
+        end
+        function renderChat(obj)
+            obj.Transcript.Data = struct('messages',{num2cell(obj.Messages)},'busy',obj.Busy, ...
+                'exampleRevision',obj.ExampleRevision,'example',detecdivui.AssistantIntent.example());
+        end
+        function appendMessage(obj,role,message)
+            obj.Messages(end+1) = struct('role',role,'text',message);
+            obj.Messages = obj.Messages(max(1,end-19):end);
+        end
+        function submit(obj,prompt)
+            obj.Busy = true;
             finish = onCleanup(@()obj.endSubmit());
             obj.LastResult = []; obj.Pipeline.Enable = 'off';
-            prompt = obj.Input.Value;
+            obj.appendMessage('user',prompt);
+            obj.renderChat();
+            drawnow;
+            if ~isvalid(obj), return; end
             try
                 target = obj.Viewer.assistantTarget();
-                if strcmp(obj.Settings.provider,'OpenAI')
-                    dispatch = @(action,argument)obj.Viewer.runAssistantAction(action,target,argument);
+                dispatch = @(action,argument)obj.Viewer.runAssistantAction(action,target,argument);
+                if strcmp(obj.Settings.provider,obj.HubProvider)
+                    [message,result] = detecdivui.AssistantHub.chat(prompt,obj.Viewer.Hub.settings(),obj.Budget,dispatch);
+                elseif strcmp(obj.Settings.provider,'OpenAI')
+                    assert(isSecret(obj.OpenAISecret),'detecdivui:AssistantKey', ...
+                        'Save an OpenAI API key in Assistant Settings.');
+                    key = char(getSecret(obj.OpenAISecret));
                     [message,result] = detecdivui.AssistantOpenAI.chat(prompt,obj.Settings.model, ...
-                        obj.Settings.key,obj.Budget,dispatch);
+                        key,obj.Budget,dispatch);
                 else
                     state = obj.Viewer.agentState();
                     [action,argument] = detecdivui.AssistantIntent.resolve(prompt,obj.Provider,obj.Budget,state);
@@ -123,15 +241,12 @@ classdef AssistantWidget < handle
                 message = err.message;
             end
             if ~isvalid(obj), return; end
-            prompt = prompt(1:min(end,240));
-            lines = [reshape(cellstr(obj.Transcript.Value),[],1); {['You: ' prompt]; ['Assistant: ' message]}];
-            obj.Transcript.Value = lines(max(1,end-19):end);
-            obj.Input.Value = '';
+            obj.appendMessage('assistant',message);
         end
         function endSubmit(obj)
             if ~isvalid(obj), return; end
             obj.Busy = false;
-            if isgraphics(obj.Send), obj.Send.Enable = 'on'; end
+            obj.renderChat();
         end
     end
 end

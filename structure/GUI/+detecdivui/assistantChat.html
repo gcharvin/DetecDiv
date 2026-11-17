@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+    :root { font: 13px Inter, Arial, sans-serif; color: #252a30; }
+    body { margin: 0; height: 100dvh; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 8px; }
+    #history { overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 10px 8px; }
+    .hint { margin: 0; color: #58616c; }
+    .message { flex: none; max-width: 85%; padding: 8px 11px; border-radius: 12px;
+        white-space: pre-wrap; overflow-wrap: anywhere; box-sizing: border-box; }
+    .message:first-child { margin-top: auto; }
+    .assistant { align-self: flex-start; background: #f0f2f5; border-bottom-left-radius: 4px; }
+    .user { align-self: flex-end; background: #dcecff; border-bottom-right-radius: 4px; }
+    .pending { color: #58616c; }
+    form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+    input, button { font: inherit; box-sizing: border-box; min-height: 28px; }
+    input { padding: 4px 8px; border: 1px solid #a9b0ba; border-radius: 4px; }
+    button { padding: 4px 9px; border: 1px solid #a9b0ba; border-radius: 4px;
+        background: #f5f6f8; color: #252a30; cursor: pointer; }
+    button:disabled { opacity: .55; cursor: default; }
+</style>
+</head>
+<body>
+<div id="history" role="log" aria-label="Assistant conversation"></div>
+<form>
+    <input id="prompt" type="text" aria-label="Message" placeholder="Message Assistant" autocomplete="off">
+    <button type="submit">Send</button>
+</form>
+<script>
+function setup(component) {
+    const history = document.getElementById('history');
+    const input = document.getElementById('prompt');
+    const form = document.querySelector('form');
+    const send = form.querySelector('button');
+    let busy = false;
+    let exampleRevision = 0;
+
+    function bubble(role, text) {
+        const item = document.createElement('div');
+        item.className = 'message ' + (role === 'user' ? 'user' : 'assistant');
+        item.setAttribute('aria-label', role === 'user' ? 'You' : 'Assistant');
+        item.textContent = text;
+        history.append(item);
+        return item;
+    }
+    function pending() {
+        const item = bubble('assistant', 'Thinking…');
+        item.classList.add('pending');
+        item.setAttribute('role', 'status');
+    }
+    function scrollToLatest() {
+        history.scrollTop = history.scrollHeight;
+    }
+    function setBusy(value) {
+        busy = value;
+        send.disabled = busy;
+    }
+    function render() {
+        const data = component.Data || {};
+        if (data.event) return;
+        const messages = data.messages || [];
+        history.replaceChildren();
+        if (!messages.length) {
+            const hint = document.createElement('p');
+            hint.className = 'hint';
+            hint.textContent = 'Try “List channels”, “Show only channel 1” or “List processes”.';
+            history.append(hint);
+        }
+        for (const message of messages) bubble(message.role, message.text);
+        setBusy(Boolean(data.busy));
+        if (busy) pending();
+        if (data.exampleRevision && data.exampleRevision !== exampleRevision) {
+            exampleRevision = data.exampleRevision;
+            input.value = data.example;
+            input.focus();
+        }
+        scrollToLatest();
+    }
+    form.addEventListener('submit', event => {
+        event.preventDefault();
+        const text = input.value.trim();
+        if (busy || !text) return;
+        setBusy(true);
+        history.querySelector('.hint')?.remove();
+        bubble('user', text);
+        pending();
+        scrollToLatest();
+        input.value = '';
+        input.focus();
+        component.Data = {event: 'submit', prompt: text};
+    });
+    input.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+        event.preventDefault();
+        if (!event.repeat) form.requestSubmit();
+    });
+    component.addEventListener('DataChanged', render);
+    render();
+    form.dataset.ready = 'true';
+}
+</script>
+</body>
+</html>
