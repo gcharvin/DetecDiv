@@ -157,7 +157,7 @@ end
 function selectRow(table,row)
 assert(~isempty(row),'The pipeline library entry is missing.');
 table.Selection = row;
-table.CellSelectionCallback(table,struct('Indices',row));
+detecdivui.Callback.call(table.CellSelectionCallback,table,struct('Indices',row));
 end
 
 function assertNoProjectPipelines(viewer)

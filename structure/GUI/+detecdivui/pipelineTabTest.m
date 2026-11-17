@@ -24,6 +24,15 @@ first.Host.setDocked('Pipeline',false); selectFromLibrary(first); checkFirst();
 first.Host.setDocked('Pipeline',true); selectFromLibrary(first); checkFirst();
 widget.rebindCallbacks(); selectFromLibrary(first); checkFirst();
 
+table = findall(first.widgetFigure('Pipeline'),'Tag','pipeline-library');
+history = findall(first.widgetFigure('Pipeline'),'Tag','pipeline-history');
+stale = @(~,~)error('test:StaleSelection','The old table callback must be replaced.');
+table.CellSelectionCallback = stale;
+history.CellSelectionCallback = stale;
+widget.widgetEvent('follow');
+assert(iscell(table.CellSelectionCallback) && iscell(history.CellSelectionCallback));
+selectFromLibrary(first); checkFirst();
+
 % Launch another native viewer while the first still owns live callbacks.
 % Each viewer keeps its draft although both reference the same source object.
 second = launch(); resources('second') = second; selectFromLibrary(second);
@@ -67,7 +76,7 @@ disp('Pipeline browser test passed: table and graph in a single workspace, singl
         row = find(cellfun(@(item)strcmp(item.kind,'open') && isequal(item.template,template),table.UserData),1);
         assert(~isempty(row),'The pipeline opened for this project was not listed.');
         table.Selection = row;
-        table.CellSelectionCallback(table,struct('Indices',row));
+        detecdivui.Callback.call(table.CellSelectionCallback,table,struct('Indices',row));
         assert(viewer.Pipeline.Template == template);
         assert(strcmp(picker.Value,'draft'));
         assert(viewer.Pipeline.CompactGraph.Axes == graph);

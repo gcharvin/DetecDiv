@@ -19,8 +19,11 @@ template.edges = struct('from','grid_1','to','grid_2'); original = template.node
 viewer = detecdiv_ui(project,'Visible','off','LayoutFile','','AutoSaveLayout',false,'RecentPipelinesFile','');
 closeViewer = onCleanup(@()delete(viewer)); viewer.Pipeline.addTemplate(template);
 widget = viewer.Pipeline; figure = widget.SettingsFigure;
+details = findall(figure,'Tag','pipeline-detail-tabs');
+assert(isequal({details.Children.Title},{'Module'}) && isempty(widget.CompactGraph.OnToggle));
 new = findall(viewer.widgetFigure('Pipeline'),'Tag','pipeline-new-run'); new.ButtonPushedFcn(new,[]);
 assert(isempty(project.processing.pipelineRun) && ~isfolder(fullfile(folder,project.io.file,'pipeline')));
+assert(isequal({details.Children.Title},{'Run','Module','Checks','Monitor'}) && strcmp(details.SelectedTab.Title,'Run'));
 fields = widget.Setup.Controls;
 title = findall(figure,'Tag','pipeline-view-name');
 assert(strcmp(title.Text,'Cell analysis - CellAnalysis_1'));
@@ -28,6 +31,12 @@ setField(fields.runId,'analysis_1'); setField(fields.fovs,'PosB'); setField(fiel
 setField(fields.frames,'1:2:5'); setField(fields.runPolicy,'restart'); setField(fields.outputPolicy,'replace');
 setField(fields.gpuPolicy,'cpu'); setField(fields.executionTarget,'local_wsl');
 setField(fields.description,'Run setup fixture');
+assert(strcmp(title.Text,'Cell analysis - analysis_1'));
+library = findall(figure,'Tag','pipeline-library');
+detecdivui.Callback.call(library.CellSelectionCallback,library,struct('Indices',1));
+assert(isequal({details.Children.Title},{'Module'}) && strcmp(title.Text,'Cell analysis'));
+widget.openSettings('Run');
+assert(strcmp(details.SelectedTab.Title,'Run') && strcmp(fields.frames.Value,'1:2:5'));
 assert(strcmp(title.Text,'Cell analysis - analysis_1'));
 toggles = findall(widget.CompactGraph.Axes,'Tag','pipeline-graph-toggle');
 toggle = toggles(find(arrayfun(@(h)h.UserData == 1,toggles),1)); toggle.ButtonDownFcn(toggle,[]);
@@ -64,6 +73,7 @@ launch = findall(figure,'Tag','pipeline-launch');
 summary = findall(figure,'Tag','pipeline-run-summary');
 assert(strcmp(title.Text,'Cell analysis - analysis_1') && strcmp(fields.runId.Editable,'off'));
 assert(strcmp(launch.Enable,'on') && strcmp(summary.Parent.Visible,'off'));
+assert(isequal({details.Children.Title},{'Run','Module','Checks','Monitor'}));
 assert(strcmp(fields.executionTarget.Value,'local_wsl') && strcmp(fields.fovs.Value,'PosB'));
 setField(fields.description,'Edited after save'); setField(fields.frames,'2:2:4');
 detecdivui.Callback.call(widget.CompactGraph.OnToggle,1);
@@ -84,6 +94,10 @@ viewer.addProject(project); assert(widget.selectProjectRun(saved.runId,project))
 assert(strcmp(fields.runId.Value,'analysis_1') && strcmp(fields.description.Value,'Edited after save'));
 saved.status = 'queued'; widget.widgetEvent('follow');
 assert(strcmp(launch.Enable,'off') && strcmp(summary.Parent.Visible,'on') && isempty(widget.CompactGraph.OnToggle));
+assert(isequal({details.Children.Title},{'Run','Monitor'}));
+widget.openSettings('Monitor'); assert(strcmp(details.SelectedTab.Title,'Monitor'));
+saved.status = 'done'; widget.widgetEvent('follow');
+assert(isequal({details.Children.Title},{'Run'}) && strcmp(details.SelectedTab.Title,'Run'));
 saved.status = 'new'; assert(widget.selectProjectRun(saved.runId,project));
 assert(strcmp(launch.Enable,'on') && ~isempty(widget.CompactGraph.OnToggle));
 if ~isempty(previewPath)

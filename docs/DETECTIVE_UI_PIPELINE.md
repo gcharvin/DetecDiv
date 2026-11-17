@@ -1,6 +1,6 @@
 # Pipeline: compact control, shared run settings
 
-The Pipeline tab places the catalogue and run history at the top left and the graph at the top right. Run, Module, Checks and Monitor use the full width below them.
+The Pipeline tab places the catalogue and run history at the top left and the graph at the top right. The lower pane uses the full width and follows the selection. A pipeline definition shows Module. An editable run shows Run, Module, Checks and Monitor. An active run shows Run and Monitor, and a completed run shows its Run summary.
 
 ## Compact widget
 
@@ -8,9 +8,9 @@ The Pipeline tab places the catalogue and run history at the top left and the gr
 - Runs are listed newest first by creation date, with the last update used for older records that lack a creation date. Each row shows the run identifier, date and outcome. Selecting a row displays the graph captured for that run with its recorded results and checks.
 - If a linked definition is unavailable, its latest available snapshot opens as an editable draft without a save destination. An existing configured project workflow remains available. Opening an existing project does not generate a default pipeline solely because it has no open template.
 - Use Pipeline copies the selected run to a separate draft, applying its effective overrides and keeping its selection and execution settings. It leaves the saved run and its source paths intact.
-- In a draft, the coloured checkboxes on the graph include or exclude steps. Clicking a module opens its parameters in the Module tab. In a saved run, the graph is read-only and clicking a step selects its outcome in the Run tab.
+- For a run still being configured, the coloured checkboxes on the graph include or exclude steps. Clicking a module opens its parameters in Module. In a run with execution history, clicking a step selects its outcome in Run.
 - Graph arrows use actual source/target IDs and ports. Solid links show declared execution flow; dashed links show symbolic resource bindings from the shared module contracts and stored binding values, including references that are not duplicated in the declared execution edges. Adjacent downstream modules connect from bottom to top; skip links, branches, backward links and self-loops use separate side routes. Overlapping vertical spans never share a side trunk. Clicking a link highlights its route/endpoints and shows the exact source-port → target-port in the status bar. Missing or ambiguous module references are reported rather than connected to a guessed module. Derived binding links remain view metadata: drawing never changes stored nodes/edges, resolves runtime values or invents a sequential chain.
-- A lightweight timer follows in-memory run statuses. Opening a project and choosing Refresh / Pipeline > Refresh Project Runs discover run.json files one level below its pipeline folder through pipelineRunLoad and preserve already loaded run handles. The widget's Refresh button also reviews the selected run through pipelineRunReview. The inline Run and Checks tabs show the summary, step outcomes and issues. Details opens the full inspector.
+- A lightweight timer follows in-memory run statuses. Opening a project and choosing Refresh / Pipeline > Refresh Project Runs discover run.json files one level below its pipeline folder through pipelineRunLoad and preserve already loaded run handles. The widget's Refresh button also reviews the selected run through pipelineRunReview. For runs with execution history, Run shows the summary and step outcomes. Details opens the full inspector.
 - Image remains central. Pipeline and Display retain native docking and existing saved layouts.
 
 Recreate the viewer after this structural layout change. Named callback rebinding preserves supported live links, but does not promise arbitrary hot replacement of native controls or layouts. The earlier empty-tab recovery remains a compatibility concern for already-created tabbed widgets, rather than a reason to keep nested tabs in the new interface.
@@ -25,13 +25,13 @@ Use `detecdiv_ui(...,'RecentPipelinesFile','')` for isolated in-memory history, 
 
 ## Independent pipeline design and Process menu
 
-New Pipeline creates a definition in the Pipeline tab. Edit Pipeline opens its Module tab. Right-click a block to select or replace it. Right-click empty graph space to add a module from the installed catalogue. New modules start without connections. Replacement preserves the block ID, position, enabled state and existing connections. Checks reports connections that need to be reconsidered after replacement. Save writes the edited definition explicitly, including for definitions created without an open project.
+New Pipeline creates a definition in the Pipeline tab. Edit Pipeline opens its Module tab. Right-click a block to select or replace it. Right-click empty graph space to add a module from the installed catalogue. New modules start without connections. Replacement preserves the block ID, position, enabled state and existing connections. Checks in the run editor reports connections that need to be reconsidered after replacement. Save writes the edited definition explicitly, including for definitions created without an open project.
 
 Process exposes Define ROIs, Segment Cells, Track Cells, Measure Signals, Analyze Cavity Trajectory and Plan Workflow. The scientific intents open the shared planner with that goal already selected. They inspect project state and show proposed additions/reuse in Pipeline; they do not imply that processing has started. Define ROIs opens the existing contextual assistant on the main image.
 
 ## Run Settings
 
-Run has the shared RunSetup controls for run ID, source, FOV/ROI/frames, resume policy, output policy, execution device, destination, and description. New Run starts a draft and shows the pipeline and run IDs above the graph. Save Run records the configuration and keeps the Run form and module checkboxes available while the run has status new. Run validates and submits it through the shared local MATLAB or Hub launcher. Local WSL uses the local MATLAB launcher and sets the Python backend to WSL. Checks shows validation and dry-run messages, or the saved run's reported issues.
+Run has the shared RunSetup controls for run ID, source, FOV/ROI/frames, resume policy, output policy, execution device, destination, and description. New Run starts a draft and shows the pipeline and run IDs above the graph. Save Run records the configuration and keeps the Run form and module checkboxes available while the run has status new. Run validates and submits it through the shared local MATLAB or Hub launcher. Local WSL uses the local MATLAB launcher and sets the Python backend to WSL. Checks shows validation and dry-run messages for the run being configured.
 
 Monitor opens on submission and shows the console, latest progress message and final status. Local output arrives from the MATLAB worker. Hub runs use background status polling and follow the shared run log when available. The run selector keeps the consoles of runs launched from this viewer separate.
 
