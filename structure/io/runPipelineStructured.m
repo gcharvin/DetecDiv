@@ -2926,6 +2926,10 @@ end
 
 function rois = collectRoisForContextSelection(ctx, fovList)
     rois = [];
+    if isfield(ctx,'sel') && isfield(ctx.sel,'roiTargets') && ~isempty(ctx.sel.roiTargets)
+        rois = pipelineResolveRoiTargets(getShallowObject(ctx),ctx.sel.roiTargets);
+        return;
+    end
     if isempty(fovList)
         return;
     end

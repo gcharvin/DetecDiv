@@ -16,7 +16,7 @@ classdef RunSetup < handle
                 {'existing_rois','raw_dataloader'});
             obj.text(grid,'rawDataPath','Raw data','Folder');
             obj.text(grid,'fovs','FOVs','all / 1,3 / 1:4 / FOV ID');
-            obj.text(grid,'rois','ROIs','all / 1,3 / 1:4 / ROI ID');
+            obj.text(grid,'rois','ROIs','all, 1:4, ROI ID, or 2 / 1,3; 4 / 2');
             obj.text(grid,'frames','Frames','all / 1,3 / 1:50');
             obj.choice(grid,'runPolicy','Progress',{'Resume','Restart'},{'resume','restart'});
             obj.choice(grid,'outputPolicy','Existing outputs',{'Skip','Replace','Append/update','Error'}, ...
@@ -73,6 +73,9 @@ classdef RunSetup < handle
                 for k = 1:numel(fields)
                     key = fields{k}; if isfield(context.run,key) && ~isempty(context.run.(key)), settings.(key) = context.run.(key); end
                 end
+                if isfield(context.run,'assistantPrepared') && isequal(context.run.assistantPrepared,true)
+                    settings.assistantPrepared = true;
+                end
             end
             switch lower(char(string(settings.gpuPolicy)))
                 case {'force_cpu','cpu'}, settings.gpuPolicy = 'cpu';
@@ -88,6 +91,16 @@ classdef RunSetup < handle
                         settings.(name) = value;
                     end
                 end
+                if isfield(context.sel,'roiTargets') && ~isempty(context.sel.roiTargets)
+                    pairs = context.sel.roiTargets;
+                    groups = unique(pairs(:,1),'stable');
+                    labels = cell(size(groups));
+                    for k = 1:numel(groups)
+                        rows = pairs(pairs(:,1)==groups(k),2);
+                        labels{k} = sprintf('%d / %s',groups(k),strjoin(cellstr(string(rows)),','));
+                    end
+                    settings.rois = strjoin(labels,'; ');
+                end
             end
             if isfield(context,'io') && isfield(context.io,'globalExistingPolicy')
                 settings.outputPolicy = context.io.globalExistingPolicy;
@@ -98,6 +111,28 @@ classdef RunSetup < handle
             settings.extraContext = struct();
             for k = 1:numel(fields), name = fields{k}; settings.extraContext.(name) = context.(name); end
             if isfield(context,'workflowIntent'), settings.intentProposal = context.workflowIntent; end
+        end
+        function pairs = roiTargets(text,session,positions)
+            groups = split(string(text),';');
+            seen = [];
+            pairs = zeros(0,2);
+            for k = 1:numel(groups)
+                parts = strtrim(split(groups(k),'/'));
+                assert(numel(parts)==2 && all(strlength(parts)>0), ...
+                    'detecdivui:ROISelection','Use FOV / ROIs, for example 2 / 1,3; 4 / 2.');
+                position = detecdivui.RunSetup.selection(parts(1));
+                assert(isscalar(position) && ismember(position,positions) && ~ismember(position,seen), ...
+                    'detecdivui:ROISelection','Each selected FOV needs one ROI group.');
+                seen(end+1) = position; %#ok<AGROW>
+                [~,available] = session.zoneItems(position);
+                ids = cellstr(string({session.Project.fov(position).roi.id}));
+                selected = detecdivui.RunSetup.selection(parts(2),ids);
+                if isempty(selected), selected = available; end
+                assert(~isempty(selected) && all(ismember(selected,available)), ...
+                    'detecdivui:ROISelection','Requested ROIs are unavailable in FOV %d.',position);
+                pairs = [pairs; repmat(position,numel(selected),1),selected(:)]; %#ok<AGROW>
+            end
+            assert(all(ismember(positions,seen)),'detecdivui:ROISelection','Each selected FOV needs one ROI group.');
         end
         function selected = selection(text,ids)
             % Parse a UI selector without evaluating MATLAB expressions.

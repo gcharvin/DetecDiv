@@ -182,6 +182,9 @@ function selection = localSelection(ctx, run)
     % struct in MATLAB. That erased the entire selection whenever channels
     % was empty, including an explicit ROI subset such as ROI 1.
     selection.channels = localCellText(localField(sel, 'channels', {}));
+    if isfield(sel,'roiTargets') && ~isempty(sel.roiTargets)
+        selection.roi_targets = sel.roiTargets;
+    end
 end
 
 function python = localPythonPolicy(ctx)

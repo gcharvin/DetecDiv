@@ -920,6 +920,10 @@ function ctx = localBuildExecutionContext(payload, shallowObj, pipeObj)
             ctx.sel.frames = localNormalizeSelectionVector(localGetField(rr.selection, 'frames', []));
             ctx.sel.rois = localNormalizeSelectionVector(localGetField(rr.selection, 'rois', []));
             ctx.sel.channels = localNormalizeStringSelection(localGetField(rr.selection, 'channels', {}));
+            if isfield(rr.selection,'roi_targets') && ~isempty(rr.selection.roi_targets)
+                ctx.sel.roiTargets = rr.selection.roi_targets;
+                ctx.roiList = pipelineResolveRoiTargets(shallowObj,ctx.sel.roiTargets);
+            end
         end
         localValidateInputSourceForSelectedNodes(inputSource, pipeObj, ctx.run.selectedNodes);
         if ~isempty(inputSource)

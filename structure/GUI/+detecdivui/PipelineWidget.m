@@ -789,22 +789,55 @@ classdef PipelineWidget < handle
             obj.draftNotice();
             detecdivui.Callback.call(obj.OnChanged);
         end
+        function names = assistantPipelines(obj)
+            names = cellfun(@(item)item.strid,obj.Templates,'UniformOutput',false);
+        end
+        function [template,ok,report] = prepareAssistantRun(obj,session,name,channel,settings)
+            assert(~obj.Busy && isequal(obj.Session,session),'detecdivui:PipelineBusy', ...
+                'Wait for the current pipeline action or reselect the project.');
+            if strcmpi(name,'cellposesam')
+                assert(~isempty(channel),'detecdivui:AssistantRun','Specify the image channel for CellposeSAM.');
+                template = obj.segmentationTemplate(channel,'CellposeSAM segmentation of the selected targets');
+            else
+                assert(isempty(channel),'detecdivui:AssistantRun', ...
+                    'For a loaded pipeline, edit channel bindings in the Module tab.');
+                if strcmpi(name,'current')
+                    base = obj.configurationTemplate();
+                else
+                    matches = find(strcmpi(obj.assistantPipelines(),name));
+                    assert(isscalar(matches),'detecdivui:AssistantRun','Choose one loaded pipeline by name.');
+                    base = obj.Templates{matches};
+                end
+                assert(~isempty(base) && ~isempty(base.nodes),'detecdivui:AssistantRun','Choose a pipeline with enabled modules.');
+                template = pipeline();
+                for field = {'description','version','runProfiles','nodes','edges','branches'}
+                    template.(field{1}) = base.(field{1});
+                end
+                prefix = [matlab.lang.makeValidName(base.strid) '_run'];
+                template.strid = matlab.lang.makeUniqueStrings(prefix,obj.assistantPipelines(),namelengthmax);
+            end
+            project = session.Project;
+            settings.description = ['Assistant draft · ' template.strid];
+            settings.assistantPrepared = true;
+            obj.RunPicker.Value = 'draft';
+            obj.addTemplate(template);
+            assert(isequal(obj.Session,session) && isequal(session.Project,project) && isequal(obj.Template,template), ...
+                'detecdivui:AssistantTargetChanged','The project or pipeline changed. Send the request again.');
+            obj.Draft.configure(settings); obj.Setup.load(settings);
+            obj.Scope.Value = 'Run selection';
+            obj.selectCompactView('pipeline'); obj.updateGraph();
+            [ok,report] = obj.check('dry');
+            obj.openSettings('Run');
+        end
         function [template,ok,report] = prepareRoiSegmentation(obj,session,position,zone,channel)
             assert(~obj.Busy,'detecdivui:PipelineBusy','Wait for the current pipeline check to finish.');
             assert(isequal(obj.Session,session) && session.Position==position && session.Zone==zone, ...
                 'detecdivui:AssistantTargetChanged','The active ROI changed. Send the request again.');
-            spec = cellposesam.executionSpec();
-            params = spec.defaults;
-            params.pkg = 'cellposesam'; params.channels = {channel}; params.trackInstances = false;
-            template = pipeline();
-            names = cellfun(@(item)item.strid,obj.Templates,'UniformOutput',false);
-            template.strid = matlab.lang.makeUniqueStrings('ROI_Segmentation',names,namelengthmax);
-            template.description = 'CellposeSAM segmentation of the selected ROI';
-            template.nodes = struct('id','segment','name','CellposeSAM','type','classifier', ...
-                'pkg','cellposesam','func','cellposesam.classify','enabled',true,'params',params);
+            template = obj.segmentationTemplate(channel,'CellposeSAM segmentation of the selected ROI');
             settings = detecdivui.RunSetup.defaults();
             settings.fovs = num2str(position); settings.rois = num2str(zone);
             settings.description = template.description;
+            settings.assistantPrepared = true;
             obj.RunPicker.Value = 'draft';
             obj.addTemplate(template);
             assert(isequal(obj.Template,template) && isequal(obj.Session,session) && ...
@@ -814,6 +847,16 @@ classdef PipelineWidget < handle
             obj.Scope.Value = 'Run selection';
             obj.selectCompactView('pipeline'); obj.updateGraph();
             [ok,report] = obj.check('dry');
+        end
+        function template = segmentationTemplate(obj,channel,description)
+            spec = cellposesam.executionSpec();
+            params = spec.defaults;
+            params.pkg = 'cellposesam'; params.channels = {channel}; params.trackInstances = false;
+            template = pipeline();
+            template.strid = matlab.lang.makeUniqueStrings('ROI_Segmentation',obj.assistantPipelines(),namelengthmax);
+            template.description = description;
+            template.nodes = struct('id','segment','name','CellposeSAM','type','classifier', ...
+                'pkg','cellposesam','func','cellposesam.classify','enabled',true,'params',params);
         end
         function [ok,report] = check(obj,mode)
             ok = false; report = struct();
@@ -871,7 +914,7 @@ classdef PipelineWidget < handle
             ctx.run.selectedNodes = selectedIds;
             if isempty(obj.Session) || isempty(obj.Session.Project), return; end
             session = obj.Session; project = session.Project;
-            [~,indices] = session.positionItems(); roiIndex = [];
+            [~,indices] = session.positionItems(); roiIndex = []; roiTargets = [];
             settings = obj.Setup.values();
             rawMode = strcmp(settings.inputSourceMode,'raw_dataloader');
             if strcmp(obj.Scope.Value,'Run selection')
@@ -882,7 +925,16 @@ classdef PipelineWidget < handle
                     indices = detecdivui.RunSetup.selection(settings.fovs,cellstr(string({project.fov.id})));
                     if isempty(indices), [~,indices] = session.positionItems(); end
                     assert(all(indices <= numel(project.fov)),'detecdivui:FOVSelection','FOV index is out of range.');
-                    roiIndex = detecdivui.RunSetup.selection(settings.rois,obj.roiIds(indices));
+                    if contains(settings.rois,' / ')
+                        roiTargets = detecdivui.RunSetup.roiTargets(settings.rois,session,indices);
+                        assert(~strcmp(settings.executionTarget,'hub'),'detecdivui:ROISelection', ...
+                            'Different ROI groups per FOV require Local or Local WSL execution.');
+                        sourceSteps = {'dataLoader','roiIdentify','roiPattern','roiManual','roiGrid','roiTracked','roiExtract'};
+                        assert(~any(ismember(lower(string({template.nodes(included).type})),lower(string(sourceSteps)))), ...
+                            'detecdivui:ROISelection','Exclude raw import and ROI generation or extraction steps for these existing ROIs.');
+                    else
+                        roiIndex = detecdivui.RunSetup.selection(settings.rois,obj.roiIds(indices));
+                    end
                 end
             elseif ~strcmp(obj.Scope.Value,'Whole project')
                 assert(session.Position > 0,'detecdivui:PipelineTarget','Select a FOV first.');
@@ -898,7 +950,7 @@ classdef PipelineWidget < handle
                 ctx.images = ctx.fovList;
             end
             rois = [];
-            roiFovs = indices; if rawMode, roiFovs = []; end
+            roiFovs = indices; if rawMode || ~isempty(roiTargets), roiFovs = []; end
             for k = roiFovs
                 candidates = project.fov(k).roi;
                 if ~isempty(roiIndex)
@@ -912,12 +964,15 @@ classdef PipelineWidget < handle
                     end
                 end
             end
+            if ~isempty(roiTargets), rois = pipelineResolveRoiTargets(project,roiTargets); end
             if ~isempty(rois), ctx.roiList = rois; ctx.rois = rois; end
             frames = detecdivui.RunSetup.selection(settings.frames);
             ctx.sel = struct('fovs',indices,'rois',roiIndex,'frames',frames);
+            if ~isempty(roiTargets), ctx.sel.roiTargets = roiTargets; end
             ctx.run = struct('fovIndex',indices,'rois',roiIndex,'frames',frames, ...
                 'nodeParams',obj.Draft.Overrides);
             ctx.run.selectedNodes = selectedIds;
+            if obj.field(obj.Draft.Settings,'assistantPrepared',false), ctx.run.assistantPrepared = true; end
             ctx.run.runPolicy = settings.runPolicy; ctx.run.resume = strcmp(settings.runPolicy,'resume');
             ctx.run.gpuPolicy = settings.gpuPolicy; ctx.run.executionTarget = settings.executionTarget;
             ctx.run.inputSourceMode = settings.inputSourceMode;
@@ -989,6 +1044,7 @@ classdef PipelineWidget < handle
                 if ~isempty(project.io.path), run.projectPath = fullfile(project.io.path,project.io.file); end
                 run.targetRef.projectPath = run.projectPath; run.targetRef.projectName = run.projectName;
                 run.targetRef.fovIds = ctx.sel.fovs; run.targetRef.roiIds = ctx.sel.rois;
+                if isfield(ctx.sel,'roiTargets'), run.targetRef.roiTargets = ctx.sel.roiTargets; end
             end
         end
         function forgetProject(obj,project)
@@ -1035,10 +1091,11 @@ classdef PipelineWidget < handle
             obj.refresh(); obj.openSettings('Run');
             obj.setStatus('New run draft');
         end
-        function run = saveRun(obj)
+        function run = saveRun(obj,review,reviewedProject)
             run = [];
             activity = obj.Progress.begin('Saving run...'); %#ok<NASGU>
             try
+                if nargin>=2 && ~isempty(review), obj.requireConfirmedRun(review,reviewedProject); end
                 draft = obj.draftRun(); project = obj.Session.Project;
                 detecdiv_local_run_lock('assert',project);
                 assert(~isempty(project.io.path) && isfolder(fullfile(project.io.path,project.io.file)), ...
@@ -1081,14 +1138,47 @@ classdef PipelineWidget < handle
                 run = []; obj.setStatus(err.message);
             end
         end
-        function launchRun(obj)
+        function launchRun(obj,confirm)
             if obj.Busy || ~obj.canConfigureRun(), return; end
+            review = [];
+            if obj.field(obj.Draft.Settings,'assistantPrepared',false)
+                try
+                    project = obj.Session.Project;
+                    review = obj.draftRun();
+                    settings = obj.Setup.values();
+                    rois = 'all';
+                    if isfield(review.ctx.sel,'roiTargets')
+                        rois = settings.rois;
+                    elseif ~isempty(review.ctx.sel.rois)
+                        rois = mat2str(review.ctx.sel.rois);
+                    end
+                    message = sprintf(['Start %s using %s?\nFOVs: %s\nROIs: %s\nFrames: %s\nExecution: %s · Device: %s'], ...
+                        review.runId,review.templateId,mat2str(review.ctx.sel.fovs),rois, ...
+                        settings.frames,settings.executionTarget,settings.gpuPolicy);
+                    if nargin<2
+                        window = ancestor(obj.LaunchButton,'figure');
+                        confirm = @(text)strcmp(uiconfirm(window,text,'Confirm Pipeline Run', ...
+                            'Options',{'Launch','Cancel'},'DefaultOption',2,'CancelOption',2),'Launch');
+                    end
+                    if ~confirm(message), return; end
+                    obj.requireConfirmedRun(review,project);
+                catch err
+                    obj.setStatus(err.message); return;
+                end
+            end
             [ok,~] = obj.check('validate');
             if ~ok, return; end
+            if ~isempty(review)
+                try
+                    obj.requireConfirmedRun(review,project);
+                catch err
+                    obj.setStatus(err.message); return;
+                end
+            end
             settings = obj.Setup.values();
-            run = obj.saveRun();
-            if isempty(run), return; end
             project = obj.Session.Project;
+            run = obj.saveRun(review,project);
+            if isempty(run), return; end
             monitor = obj.Monitor;
             entry = monitor.begin(project.io.file,run,settings.executionTarget);
             activity = obj.Progress.begin('Submitting run...'); %#ok<NASGU>
@@ -1118,6 +1208,12 @@ classdef PipelineWidget < handle
                 monitor.finish(entry,'Submission error',err.message);
                 obj.setStatus(err.message);
             end
+        end
+        function requireConfirmedRun(obj,review,project)
+            current = obj.draftRun();
+            assert(isequal(project,obj.Session.Project) && strcmp(current.runId,review.runId) && ...
+                strcmp(current.description,review.description) && isequaln(current.ctx,review.ctx), ...
+                'detecdivui:RunConfirmation','The run changed. Review the settings and confirm again.');
         end
         function saveTemplate(obj,parent)
             if isempty(obj.Template), return; end

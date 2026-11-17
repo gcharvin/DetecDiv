@@ -87,7 +87,11 @@ function ctx = seedDryRunContextFromProject(ctx)
         catch
             roiSel = [];
         end
-        ctx.roiList = collectDryRoisFromFovs(ctx.fovList, roiSel);
+        if isfield(ctx,'sel') && isfield(ctx.sel,'roiTargets') && ~isempty(ctx.sel.roiTargets)
+            ctx.roiList = pipelineResolveRoiTargets(shallowObj,ctx.sel.roiTargets);
+        else
+            ctx.roiList = collectDryRoisFromFovs(ctx.fovList, roiSel);
+        end
         ctx.rois = ctx.roiList;
     end
 

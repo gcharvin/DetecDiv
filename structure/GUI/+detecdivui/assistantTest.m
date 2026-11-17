@@ -129,6 +129,7 @@ roiPrompt = 'Affiche la ROI Target ROI du FOV 2.';
 sendChat(window,roiPrompt,true);
 waitForReply(v,roiPrompt);
 assert(v.Session.Position==2 && v.Session.Zone==1 && contains(v.Assistant.LastResult.message,'Target ROI'));
+testAssistantRun(v,p,folder);
 settingsButton = findall(panel,'Tag','assistant-settings');
 settingsButton.ButtonPushedFcn(settingsButton,[]);
 settingsWindow = findall(groot,'Tag','assistant-settings-window');
@@ -198,6 +199,76 @@ disp('Assistant test passed.');
     function selectROI(index)
         v.selectAgentLocation([1 1 index]);
     end
+end
+
+function testAssistantRun(viewer,project,folder)
+target = viewer.assistantTarget();
+catalog = viewer.runAssistantAction('list_pipelines',target);
+assert(contains(catalog.message,'CellposeSAM'));
+invalid = '{"pipeline":"cellposesam","channel":"BF","targets":[{"fov":"1","rois":"30"}]}';
+reject(@()viewer.runAssistantAction('prepare_run',target,invalid),'detecdivui:AssistantRun');
+fullFov = '{"pipeline":"cellposesam","targets":[{"fov":"2","rois":"all"}]}';
+result = viewer.runAssistantAction('prepare_run',target,fullFov);
+assert(result.prepared && result.validated,result.message);
+draft = viewer.Pipeline.draftRun();
+assert(isequal(draft.ctx.sel.fovs,2) && isempty(draft.ctx.sel.rois));
+assert(isequal(draft.ctx.pipelineSpec.nodes.params.channels,{'BF'}));
+request = ['{"pipeline":"cellposesam","channel":"BF","device":"cpu",' ...
+    '"targets":[{"fov":"Position","rois":"R2"},{"fov":"2","rois":"1"}]}'];
+result = viewer.runAssistantAction('prepare_run',target,request);
+assert(result.prepared && result.validated,result.message);
+widget = viewer.Pipeline;
+tabs = findall(widget.SettingsFigure,'Tag','pipeline-detail-tabs');
+assert(strcmp(tabs.SelectedTab.Title,'Run'));
+fields = widget.Setup.Controls;
+assert(strcmp(fields.fovs.Value,'1,2') && strcmp(fields.rois.Value,'1 / 2; 2 / 1'));
+draft = widget.draftRun();
+assert(isequal(draft.ctx.sel.roiTargets,[1 2; 2 1]) && draft.ctx.run.assistantPrepared);
+rois = pipelineResolveRoiTargets(project,draft.ctx.sel.roiTargets);
+assert(isequal({rois.id},{'R2','Target ROI'}));
+widget.launchRun(@decline);
+assert(isempty(project.processing.pipelineRun));
+widget.launchRun(@changeAfterReview);
+assert(isempty(project.processing.pipelineRun));
+fields.executionTarget.Value = 'hub';
+reject(@()widget.context(),'detecdivui:ROISelection');
+fields.executionTarget.Value = 'local';
+
+fixture = fullfile(folder,'assistant-launch-fixture'); mkdir(fixture);
+file = fopen(fullfile(fixture,'detecdiv_local_submit_pipeline_run.m'),'w');
+assert(file>0);
+fprintf(file,['function detecdiv_local_submit_pipeline_run(run,project,snapshot,varargin)\n' ...
+    'setappdata(0,''DetectiveAssistantLaunchTest'',pipelineRunJobPayload(run,project,snapshot));\nend\n']);
+fclose(file);
+addpath(fixture,'-begin');
+clear detecdiv_local_submit_pipeline_run
+cleanup = onCleanup(@()removeLaunchFixture(fixture));
+mkdir(fullfile(folder,project.io.file));
+widget.launchRun(@(~)true);
+assert(isappdata(0,'DetectiveAssistantLaunchTest'),'Confirmed run did not reach the local launcher.');
+payload = getappdata(0,'DetectiveAssistantLaunchTest');
+assert(isequal(payload.run_request.selection.roi_targets,[1 2; 2 1]));
+saved = project.processing.pipelineRun;
+assert(isscalar(saved) && strcmp(saved.status,'queued'));
+[loaded,message] = pipelineRunLoad(saved.path);
+assert(~isempty(loaded),message);
+settings = detecdivui.RunSetup.fromRun(loaded);
+assert(strcmp(settings.rois,'1 / 2; 2 / 1') && settings.assistantPrepared);
+
+    function accepted = decline(message)
+        assert(contains(message,'FOVs: [1 2]') && contains(message,'ROIs: 1 / 2; 2 / 1'));
+        accepted = false;
+    end
+    function accepted = changeAfterReview(~)
+        fields.description.Value = 'Changed during confirmation';
+        accepted = true;
+    end
+end
+
+function removeLaunchFixture(fixture)
+rmpath(fixture);
+clear detecdiv_local_submit_pipeline_run
+if isappdata(0,'DetectiveAssistantLaunchTest'), rmappdata(0,'DetectiveAssistantLaunchTest'); end
 end
 
 function sendChat(window,prompt,withEnter)

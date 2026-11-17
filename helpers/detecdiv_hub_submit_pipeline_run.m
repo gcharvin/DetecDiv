@@ -7,6 +7,11 @@ function [job, runObj] = detecdiv_hub_submit_pipeline_run(runObj, shallowObj, va
     if nargin < 2
         shallowObj = [];
     end
+    ctx = runObj.ctx;
+    if isfield(ctx,'sel') && isfield(ctx.sel,'roiTargets') && ~isempty(ctx.sel.roiTargets)
+        error('detecdiv_hub_submit_pipeline_run:ScopedRois', ...
+            'Different ROI groups per FOV require Local or Local WSL execution.');
+    end
     opts = localRunStage('parse options', @() localParse(varargin{:}));
     projectArgClass = localClassName(shallowObj);
     classifierScopedRun = localIsClassifierScopedRun(runObj);

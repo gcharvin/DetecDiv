@@ -20,6 +20,10 @@ ChatGPT plan usage depends on your account and authorization. This provider uses
 
 **Test Model** checks the selected configuration before applying it. For a remote provider, it sends a short text prompt without project data or tools. For the simulated provider, it checks a local response. `detecdivui.assistantTest()` covers provider switching, settings restoration, tool chaining with canned API responses, ROI scoping and dry-run validation.
 
+Ask the Assistant to prepare a run with a loaded pipeline or CellposeSAM and name the target FOVs or ROIs. For example, « Prépare un run CellposeSAM sur les ROI 1 et 3 du FOV 2 et la ROI 2 du FOV 4, en CPU. » The Assistant opens **Pipeline > Run** with the target selection, frames, device and execution destination. **Module** shows the parameters and bindings. A dry run is available under **Checks**. Edit as needed, then choose **Run** and confirm **Launch** in Detective.
+
+FOVs can share a ROI selection, or you can enter different groups as `2 / 1,3; 4 / 2` in **ROIs**. Different groups use existing project ROIs and require Local or Local WSL execution.
+
 Design from Gilles's UI discussion, 4 November 2026. The first implementation now provides metadata-only proposals, graph deltas and independent editable drafts. Automatic execution remains a later tranche. “Segment Cells” is an example of the general interaction, not a selected implementation priority.
 
 ## Implemented first tranche

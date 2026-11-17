@@ -46,6 +46,11 @@ classdef ProjectRuns
             if ~detecdivui.ProjectRuns.includes(fovs,session.Position,{session.Project.fov.id}), return; end
             yes = true;
             if session.Zone > 0
+                pairs = detecdivui.ProjectRuns.selectionValue(selection,'roiTargets',run.targetRef,'roiTargets');
+                if ~isempty(pairs)
+                    yes = ismember([session.Position session.Zone],pairs,'rows');
+                    return;
+                end
                 rois = detecdivui.ProjectRuns.selectionValue(selection,'rois',run.targetRef,'roiIds');
                 yes = detecdivui.ProjectRuns.includes(rois,session.Zone,{fov.roi.id});
             end

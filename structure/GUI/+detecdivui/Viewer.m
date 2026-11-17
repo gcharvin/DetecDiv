@@ -918,6 +918,27 @@ classdef Viewer < handle
             assert(any(strcmp(action,{definitions.id})), ...
                 'detecdivui:AssistantDecision','Unknown assistant action.');
             switch action
+                case 'list_pipelines'
+                    obj.requireAssistantTarget(target);
+                    names = obj.Pipeline.assistantPipelines();
+                    result.message = strjoin([names {'CellposeSAM (built-in segmentation)'}],newline);
+                    return;
+                case 'prepare_run'
+                    obj.requireAssistantTarget(target);
+                    assert(~isempty(target) && isempty(target.session.Classifier),'detecdivui:AssistantProject','Open a project first.');
+                    [name,channel,settings] = detecdivui.AssistantRun.parse(argument,target.session);
+                    [template,result.validated,result.report] = obj.Pipeline.prepareAssistantRun(target.session,name,channel,settings);
+                    obj.requireAssistantTarget(target);
+                    obj.Host.focusWidget('Pipeline');
+                    result.prepared = true;
+                    status = 'Dry run passed. Review the Run and Module tabs, then click Run to confirm launch.';
+                    if ~result.validated
+                        errors = result.report;
+                        status = 'Dry run failed. Review Checks before launching.';
+                        if isfield(errors,'errors') && ~isempty(errors.errors), status = [status ' ' errors.errors{1}]; end
+                    end
+                    result.message = sprintf('%s · FOVs %s · ROIs %s. %s',template.strid,settings.fovs,settings.rois,status);
+                    return;
                 case 'list_processes'
                     result.message = detecdivui.AgentActions.processes('');
                     return;
