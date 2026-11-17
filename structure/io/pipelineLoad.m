@@ -1,5 +1,6 @@
-function [pipe, msg] = pipelineLoad(inputPath)
+function [pipe, msg] = pipelineLoad(inputPath, relativeTo)
 % pipelineLoad  Load pipeline from JSON file or folder.
+% A run snapshot can resolve relative assets against its source definition.
 
     msg = '';
     pipe = [];
@@ -26,7 +27,16 @@ function [pipe, msg] = pipelineLoad(inputPath)
 
     txt = fileread(jsonFile);
     S = jsondecode(txt);
-    S = relinkPipelineRelativePaths(S, fileparts(jsonFile), bundleRoot);
+    pipelineRoot = fileparts(jsonFile);
+    if nargin > 1 && ~isempty(relativeTo)
+        [~, sourceRoot, sourceMsg, sourceBundle] = ...
+            resolvePipelineJsonTarget(detecdiv_paths_prefer_local(relativeTo));
+        if isempty(sourceMsg) && ~isempty(sourceRoot)
+            pipelineRoot = sourceRoot;
+            bundleRoot = sourceBundle;
+        end
+    end
+    S = relinkPipelineRelativePaths(S, pipelineRoot, bundleRoot);
 
     pipe = pipelineConstruct('', '', 1);
     try

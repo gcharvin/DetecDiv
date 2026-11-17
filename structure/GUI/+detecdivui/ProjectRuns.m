@@ -36,6 +36,20 @@ classdef ProjectRuns
             if isempty(name), name = 'Unknown pipeline'; end
             name = char(string(name));
         end
+        function yes = coversSelection(run,session)
+            yes = false;
+            if isempty(session) || isempty(session.Project) || session.Position < 1, return; end
+            fov = session.Project.fov(session.Position);
+            selection = struct();
+            if isfield(run.ctx,'sel') && isstruct(run.ctx.sel), selection = run.ctx.sel; end
+            fovs = detecdivui.ProjectRuns.selectionValue(selection,'fovs',run.targetRef,'fovIds');
+            if ~detecdivui.ProjectRuns.includes(fovs,session.Position,{session.Project.fov.id}), return; end
+            yes = true;
+            if session.Zone > 0
+                rois = detecdivui.ProjectRuns.selectionValue(selection,'rois',run.targetRef,'roiIds');
+                yes = detecdivui.ProjectRuns.includes(rois,session.Zone,{fov.roi.id});
+            end
+        end
         function [path,id] = configuredPipeline(project)
             path = ''; id = '';
             if isempty(project) || ~isstruct(project.runProfiles) || ...
@@ -77,6 +91,24 @@ classdef ProjectRuns
                 links(index).paths = unique([{path} links(index).paths],'stable');
             end
         end
+        function yes = isSnapshotPath(path)
+            parts = split(replace(string(path),"\","/"),"/");
+            yes = any(ismember(parts,["pipeline_snapshot","pipeline_template_snapshot"]));
+        end
+        function run = latestSnapshot(runs)
+            run = []; latest = NaT;
+            for k = numel(runs):-1:1
+                item = runs(k);
+                if ~isfield(item.ctx,'pipelineSpec') || ~isstruct(item.ctx.pipelineSpec) || ...
+                        ~isfield(item.ctx.pipelineSpec,'nodes'), continue; end
+                stamp = item.createdAt;
+                if isempty(stamp), stamp = item.updatedAt; end
+                try, date = datetime(stamp,'Locale','en_US'); catch, date = NaT; end
+                if isempty(run) || (~isnat(date) && (isnat(latest) || date > latest))
+                    run = item; latest = date;
+                end
+            end
+        end
         function template = snapshot(run)
             assert(isfield(run.ctx,'pipelineSpec') && isstruct(run.ctx.pipelineSpec) && ...
                 isfield(run.ctx.pipelineSpec,'nodes'),'detecdivui:RunSnapshot', ...
@@ -92,6 +124,28 @@ classdef ProjectRuns
             end
             % Remote job/template paths are provenance, never a save destination.
             template.path = '';
+        end
+    end
+    methods (Static, Access = private)
+        function value = selectionValue(selection,key,reference,refKey)
+            value = [];
+            if isfield(selection,key) && ~isempty(selection.(key))
+                value = selection.(key);
+            elseif isstruct(reference) && isfield(reference,refKey)
+                value = reference.(refKey);
+            end
+        end
+        function yes = includes(value,index,ids)
+            if isnumeric(value)
+                yes = isempty(value) || ismember(index,value);
+                return;
+            end
+            try
+                indices = detecdivui.RunSetup.selection(strjoin(string(value),','),ids);
+                yes = isempty(indices) || ismember(index,indices);
+            catch
+                yes = false;
+            end
         end
     end
 end

@@ -59,10 +59,10 @@ assert(strcmp(reopened.nodes(1).name,firstSource.nodes(1).name));
 assert(isempty(again.Pipeline.Draft.Overrides));
 assertNoProjectPipelines(again);
 opened = libraryNodes(libraryTree(again),'open');
-assert(isscalar(opened) && samePath(opened.UserData.path,firstFile), ...
+assert(isscalar(opened) && samePath(opened.path,firstFile), ...
     'Selecting a recent pipeline did not add it to Open.');
 recent = libraryNodes(libraryTree(again),'recent');
-assert(~any(arrayfun(@(n)samePath(n.UserData.path,firstFile),recent)), ...
+assert(~any(arrayfun(@(n)samePath(n.path,firstFile),recent)), ...
     'An opened file is duplicated in Recent.');
 
 % Saving a new independent definition makes it available in the same recent
@@ -118,37 +118,27 @@ tree = findall(viewer.widgetFigure('Pipeline'),'Tag','pipeline-library');
 assert(isscalar(tree),'The Pipeline library is unavailable.');
 end
 
-function nodes = libraryNodes(tree,kind)
-all = findall(tree,'Type','uitreenode'); keep = false(size(all));
-for k = 1:numel(all)
-    data = all(k).UserData;
-    keep(k) = isstruct(data) && isfield(data,'kind') && strcmp(data.kind,kind);
-end
-nodes = all(keep);
+function [nodes,indices] = libraryNodes(table,kind)
+indices = find(cellfun(@(row)strcmp(row.kind,kind),table.UserData));
+nodes = [table.UserData{indices}];
 end
 
 function selectOpen(viewer,template)
-tree = libraryTree(viewer); nodes = libraryNodes(tree,'open'); selected = [];
-for k = 1:numel(nodes)
-    if isequal(nodes(k).UserData.template,template), selected = nodes(k); break; end
-end
-selectNode(tree,selected);
+table = libraryTree(viewer); [nodes,indices] = libraryNodes(table,'open');
+match = find(arrayfun(@(node)isequal(node.template,template),nodes),1);
+selectRow(table,indices(match));
 end
 
 function selectRecent(viewer,path)
-tree = libraryTree(viewer); nodes = libraryNodes(tree,'recent'); selected = [];
-for k = 1:numel(nodes)
-    if samePath(nodes(k).UserData.path,path), selected = nodes(k); break; end
-end
-selectNode(tree,selected);
+table = libraryTree(viewer); [nodes,indices] = libraryNodes(table,'recent');
+match = find(arrayfun(@(node)samePath(node.path,path),nodes),1);
+selectRow(table,indices(match));
 end
 
-function selectNode(tree,node)
-assert(~isempty(node),'The pipeline library entry is missing.');
-tree.SelectedNodes = node;
-if ~isempty(tree.SelectionChangedFcn)
-    detecdivui.Callback.call(tree.SelectionChangedFcn,tree,struct('SelectedNodes',node));
-end
+function selectRow(table,row)
+assert(~isempty(row),'The pipeline library entry is missing.');
+table.Selection = row;
+table.CellSelectionCallback(table,struct('Indices',row));
 end
 
 function assertNoProjectPipelines(viewer)

@@ -91,7 +91,7 @@ if ~isempty(previewPath)
     table.CellSelectionCallback(table,struct('Indices',[row 1]));
     viewer.Host.resetLayout(); viewer.Host.show(); viewer.Host.snapshot();
     viewer.Host.focusWidget('Pipeline'); drawnow; pause(.4); viewer.Host.capture(previewPath);
-    runTab = findall(figure,'Type','uitab','Title','Runs'); runTab.Parent.SelectedTab = runTab;
+    runTab = findall(figure,'Type','uitab','Title','Run'); runTab.Parent.SelectedTab = runTab;
     drawnow; pause(.3);
     [parent,name,extension] = fileparts(previewPath);
     viewer.Host.capture(fullfile(parent,[name '_review' extension]));

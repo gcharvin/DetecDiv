@@ -50,7 +50,11 @@ function result = detecdiv_run_pipeline_job(jobInput)
         end
 
         pipelineInputPath = localResolvePipelineInputPath(payload);
-        [pipeObj, msg] = pipelineLoad(pipelineInputPath);
+        relativeTo = '';
+        if ~isempty(localGetText(payload, {'pipeline_ref','template_snapshot_json_path'}, ''))
+            relativeTo = localGetText(payload, {'pipeline_ref','template_json_path'}, '');
+        end
+        [pipeObj, msg] = pipelineLoad(pipelineInputPath, relativeTo);
         if isempty(pipeObj)
             error('detecdiv_run_pipeline_job:PipelineLoadFailed', '%s', msg);
         end
@@ -848,10 +852,11 @@ function ctx = localBuildExecutionContext(payload, shallowObj, pipeObj)
         templatePath = char(string(pipeObj.path));
     end
     ctx.pipelineRef = struct('id', char(string(pipeObj.strid)), 'path', templatePath, 'version', char(string(pipeObj.version)));
+    templateSnapshotPath = localGetText(payload, {'pipeline_ref','template_snapshot_json_path'}, templateJsonPath);
     templatePipe = [];
-    if ~isempty(templateJsonPath)
+    if ~isempty(templateSnapshotPath)
         try
-            [templatePipe, ~] = pipelineLoad(templateJsonPath);
+            [templatePipe, ~] = pipelineLoad(templateSnapshotPath, templateJsonPath);
         catch
             templatePipe = [];
         end
@@ -1674,7 +1679,7 @@ function localAddRepoPaths(repoRoot)
 
     setupFun = fullfile(repoRoot, 'detecdiv_setup_path.m');
     if exist(setupFun, 'file') == 2
-        detecdiv_setup_path(repoRoot, 'ResetPath', true, 'Verbose', true);
+        detecdiv_setup_path(repoRoot, 'DetecDivRoot', repoRoot, 'ResetPath', true, 'Verbose', true);
     else
         runtimeDirs = {repoRoot, fullfile(repoRoot, 'structure'), ...
             fullfile(repoRoot, 'helpers'), fullfile(repoRoot, 'engine')};

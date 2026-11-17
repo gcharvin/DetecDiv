@@ -27,12 +27,14 @@ setField(fields.runId,'analysis_1'); setField(fields.fovs,'PosB'); setField(fiel
 setField(fields.frames,'1:2:5'); setField(fields.runPolicy,'restart'); setField(fields.outputPolicy,'replace');
 setField(fields.gpuPolicy,'cpu'); setField(fields.executionTarget,'local_wsl');
 setField(fields.description,'Run setup fixture');
-toggles = findall(widget.Graph.Axes,'Tag','pipeline-graph-toggle');
+toggles = findall(widget.CompactGraph.Axes,'Tag','pipeline-graph-toggle');
 toggle = toggles(find(arrayfun(@(h)h.UserData == 1,toggles),1)); toggle.ButtonDownFcn(toggle,[]);
-assert(isequal(widget.Graph.Model.included,[false true]));
-blocks = findall(widget.Graph.Axes,'Tag','pipeline-graph-node');
+assert(isequal(widget.CompactGraph.Model.included,[false true]));
+blocks = findall(widget.CompactGraph.Axes,'Tag','pipeline-graph-node');
 block = blocks(find(arrayfun(@(h)h.UserData == 2,blocks),1)); block.ButtonDownFcn(block,[]);
-assert(widget.Graph.Model.selected == 2);
+assert(widget.CompactGraph.Model.selected == 2);
+moduleTab = findall(figure,'Type','uitab','Title','Module');
+assert(isequal(moduleTab.Parent.SelectedTab,moduleTab));
 params = findall(figure,'Tag','pipeline-parameters'); row = find(strcmp(params.UserData,'referenceFrame'));
 params.CellSelectionCallback(params,struct('Indices',[row 1]));
 number = findall(figure,'Tag','pipeline-value-number'); number.Value = 3;
@@ -86,8 +88,8 @@ if ~isempty(previewPath)
     viewer.Host.resetLayout(); viewer.Host.show(); viewer.Host.snapshot(); viewer.Host.focusWidget('Pipeline');
     tabs = findall(figure,'Type','uitab','Title','Run'); tabs.Parent.SelectedTab = tabs;
     drawnow; pause(.3); viewer.Host.capture(previewPath);
-    tabs = findall(figure,'Type','uitab','Title','Steps');
-    tabs = tabs(arrayfun(@(h)numel(h.Parent.Children)==4,tabs)); tabs.Parent.SelectedTab = tabs;
+    tabs = findall(figure,'Type','uitab','Title','Module');
+    tabs.Parent.SelectedTab = tabs;
     [parent,name,extension] = fileparts(previewPath); drawnow; pause(.3);
     viewer.Host.capture(fullfile(parent,[name '_graph' extension]));
     % Inspect a longer branched graph at the actual default widget width.

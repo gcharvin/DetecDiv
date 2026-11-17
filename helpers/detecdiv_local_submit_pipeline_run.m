@@ -4,6 +4,7 @@ function submission = detecdiv_local_submit_pipeline_run(runObj, project, pipeli
     ip = inputParser;
     ip.addParameter('CompletionCallback', [], @(x)isempty(x) || isa(x, 'function_handle'));
     ip.addParameter('EventCallback', [], @(x)isempty(x) || isa(x, 'function_handle'));
+    ip.addParameter('TemplateSnapshotPath', '', @(x)ischar(x) || (isstring(x) && isscalar(x)));
     ip.addParameter('PoolSize', [], @(x)isempty(x) || ...
         (isnumeric(x) && isscalar(x) && isfinite(x) && x >= 0 && x==floor(x)));
     ip.parse(varargin{:});
@@ -50,6 +51,9 @@ function submission = detecdiv_local_submit_pipeline_run(runObj, project, pipeli
             'ConsolePath', consolePath, ...
             'SaveProject', true, ...
             'SaveProjectMode', 'shallowObj');
+        if strlength(string(opts.TemplateSnapshotPath)) > 0
+            payload.pipeline_ref.template_snapshot_json_path = char(opts.TemplateSnapshotPath);
+        end
 
         cluster = parcluster('Processes');
         limits = struct();
@@ -75,7 +79,7 @@ function submission = detecdiv_local_submit_pipeline_run(runObj, project, pipeli
             'callback', opts.CompletionCallback);
 
         repoRoot = fileparts(fileparts(mfilename('fullpath')));
-        runtimePaths = detecdiv_setup_path(repoRoot,'ResetPath',false,'Verbose',false);
+        runtimePaths = detecdiv_setup_path(repoRoot,'DetecDivRoot',repoRoot,'ResetPath',false,'Verbose',false);
         batchArgs = { ...
             'CurrentFolder', repoRoot, ...
             'AutoAddClientPath', false, ...

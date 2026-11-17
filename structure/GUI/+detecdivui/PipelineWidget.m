@@ -87,7 +87,15 @@ classdef PipelineWidget < handle
         DefinitionEditor = false
         DefinitionTemplate = []
         LibraryTab
-        LibraryTree
+        LibraryTable
+        LibraryRows = {}
+        HistoryTable
+        HistoryRows = []
+        HistoryPanel
+        BrowserGrid
+        RunOptions
+        RunDetails
+        LaunchButton
         LibraryName
         LibraryPath
         LibraryCopy
@@ -96,6 +104,7 @@ classdef PipelineWidget < handle
         LibraryPanel
         GraphPanel
         ViewName
+        BackToDraft
         MainActions
         BindingTable
         BindingRows = struct([])
@@ -115,15 +124,49 @@ classdef PipelineWidget < handle
             if nargin < 2, recentFile = fullfile(prefdir,'recentPipelines.mat'); end
             obj.RecentPipelines = detecdivui.RecentPipelines(recentFile);
             obj.Draft = detecdivui.RunDraft();
-            obj.SettingsFigure = uifigure('Name','Run Settings','Visible','off', ...
-                'Position',[230 140 700 580],'Tag','pipeline-settings-dialog', ...
-                'CloseRequestFcn',@(~,~)set(obj.SettingsFigure,'Visible','off'));
-            root = uigridlayout(obj.SettingsFigure,[6 1]);
-            root.Padding = [8 6 8 6]; root.RowHeight = {28,62,22,28,'1x',24};
-            obj.Selector = uidropdown(root,'Items',{'—'},'ItemsData',0,'Enable','off', ...
+            obj.SettingsFigure = ancestor(parent,'figure');
+            compact = uigridlayout(parent,[2 1],'Tag','pipeline-workspace');
+            compact.Padding = [8 6 8 6]; compact.RowHeight = {'1x',24};
+            workspace = uipanel(compact,'BorderType','none');
+            columns = uigridlayout(workspace,[1 2]); columns.Padding = [0 0 0 0];
+            columns.ColumnWidth = {285,285}; columns.Scrollable = 'on';
+
+            left = uigridlayout(columns,[5 1]); left.Padding = [0 0 0 0];
+            left.RowHeight = {138,0,22,'1x',28}; obj.BrowserGrid = left;
+            obj.LibraryPanel = uipanel(left,'BorderType','none','Tag','pipeline-library-panel');
+            obj.HistoryPanel = uipanel(left,'Title','Runs','Tag','pipeline-history-panel','Visible','off');
+            history = uigridlayout(obj.HistoryPanel,[1 1],'Padding',[0 0 0 0]);
+            obj.HistoryTable = uitable(history,'Data',cell(0,3),'RowName',{}, ...
+                'ColumnName',{'Run','Updated','Outcome'},'ColumnWidth',{'auto',112,72}, ...
+                'SelectionType','row','Multiselect','off', ...
+                'Tag','pipeline-history','CellSelectionCallback',@(~,event)obj.selectHistory(event));
+            header = uigridlayout(left,[1 2],'Padding',[0 0 0 0],'ColumnSpacing',4);
+            header.ColumnWidth = {'1x',78};
+            obj.ViewName = uilabel(header,'Text','Pipeline','Interpreter','none', ...
+                'FontWeight','bold','Tag','pipeline-view-name');
+            obj.BackToDraft = uibutton(header,'Text','View Draft','Tag','pipeline-view-draft','Visible','off', ...
+                'Tooltip','Return to this pipeline’s definition and run draft', ...
+                'ButtonPushedFcn',@(~,~)obj.returnToDraft());
+            runMenu = uicontextmenu(obj.SettingsFigure);
+            uimenu(runMenu,'Text','Use Pipeline','Tag','pipeline-use-run-menu', ...
+                'Enable','off','MenuSelectedFcn',@(~,~)obj.useRunPipeline());
+            obj.ViewName.ContextMenu = runMenu;
+            obj.GraphPanel = uipanel(left,'BorderType','none','Tag','pipeline-graph-panel');
+            obj.CompactGraph = detecdivui.PipelineGraph(obj.GraphPanel,'pipeline-compact-graph');
+            obj.CompactGraph.OnSelect = detecdivui.Callback(obj,'widgetEvent','openStep');
+            obj.CompactGraph.OnToggle = detecdivui.Callback(obj,'widgetEvent','toggle');
+            obj.createLibrary();
+            leftActions = uigridlayout(left,[1 3],'Padding',[0 0 0 0],'ColumnSpacing',4);
+            root = uigridlayout(columns,[2 1]); root.Padding = [0 0 0 0];
+            root.RowHeight = {'1x',28};
+            workspace.SizeChangedFcn = @(panel,~)obj.resizeWorkspace(panel,columns,root);
+            obj.resizeWorkspace(workspace,columns,root);
+            hidden = uipanel(obj.SettingsFigure,'Visible','off');
+            legacy = uigridlayout(hidden,[3 1]);
+            obj.Selector = uidropdown(legacy,'Items',{'—'},'ItemsData',0,'Enable','off', ...
                 'Tag','pipeline-template','Tooltip','Select an independent pipeline template', ...
                 'ValueChangedFcn',@(~,~)obj.selectTemplate());
-            actions = uigridlayout(root,[2 2]); actions.Padding = [0 0 0 0];
+            actions = uigridlayout(legacy,[2 2]); actions.Padding = [0 0 0 0];
             actions.ColumnWidth = {'1x','1x'}; actions.RowHeight = {26,26};
             uibutton(actions,'Text','Open...','Tag','pipeline-open','Tooltip','Open pipeline JSON', ...
                 'ButtonPushedFcn',@(~,~)obj.openTemplate());
@@ -136,49 +179,51 @@ classdef PipelineWidget < handle
             uibutton(actions,'Text','Editor...','Tag','pipeline-editor', ...
                 'Tooltip','Open the existing advanced pipeline editor and run configuration', ...
                 'ButtonPushedFcn',@(~,~)obj.openEditor());
-            obj.Target = uilabel(root,'Text','—','Interpreter','none','Tag','pipeline-target');
-            obj.Scope = uidropdown(root,'Items',{'Current FOV','Current ROI','Whole project','Run selection'}, ...
+            obj.Target = uilabel(legacy,'Text','—','Interpreter','none','Tag','pipeline-target');
+            obj.Scope = uidropdown(legacy,'Items',{'Current FOV','Current ROI','Whole project','Run selection'}, ...
                 'Enable','off','Tag','pipeline-scope','Tooltip','Target used for validation and dry run', ...
                 'ValueChangedFcn',@(~,~)obj.invalidate());
             obj.Tabs = uitabgroup(root);
             obj.RunTab = uitab(obj.Tabs,'Title','Run');
-            runGrid = uigridlayout(obj.RunTab,[4 1]); runGrid.Padding = [4 4 4 4];
-            runGrid.RowHeight = {22,28,'1x',28};
+            runBody = uigridlayout(obj.RunTab,[1 1],'Padding',[4 4 4 4]);
+            obj.RunOptions = uigridlayout(runBody,[4 1],'Padding',[0 0 0 0]);
+            obj.RunOptions.Layout.Row = 1; obj.RunOptions.Layout.Column = 1;
+            runGrid = obj.RunOptions; runGrid.RowHeight = {22,28,'1x',28};
             obj.Target.Parent = runGrid; obj.Target.Layout.Row = 1; obj.Target.Layout.Column = 1;
-            obj.RunPicker = uidropdown(runGrid,'Items',{'Draft'},'ItemsData',{'draft'}, ...
-                'Tag','pipeline-run-picker','Tooltip','Run configuration', ...
-                'ValueChangedFcn',@(~,~)obj.selectCompactRun());
+            obj.Scope.Parent = runGrid; obj.Scope.Layout.Row = 2; obj.Scope.Layout.Column = 1;
+            obj.RunPicker = uidropdown(legacy,'Items',{'Draft'},'ItemsData',{'draft'}, ...
+                'Tag','pipeline-run-picker','ValueChangedFcn',@(~,~)obj.selectCompactRun());
             obj.Setup = detecdivui.RunSetup(runGrid);
             obj.Setup.OnChanged = detecdivui.Callback(obj,'widgetEvent','settings');
-            obj.SaveRun = uibutton(runGrid,'Text','Save Run','Enable','off','Tag','pipeline-save-run', ...
+            runActions = uigridlayout(runGrid,[1 2],'Padding',[0 0 0 0]);
+            obj.SaveRun = uibutton(runActions,'Text','Save Run','Enable','off','Tag','pipeline-save-run', ...
                 'Tooltip','Save a new run configuration without starting processing', ...
                 'ButtonPushedFcn',@(~,~)obj.saveRun());
-            stepsTab = uitab(obj.Tabs,'Title','Steps');
-            obj.StepsTab = stepsTab;
-            stepsGrid = uigridlayout(stepsTab,[5 1]); stepsGrid.Padding = [4 4 4 4];
-            stepsGrid.RowHeight = {'1x',28,'1x',28,28};
-            views = uitabgroup(stepsGrid);
-            graphTab = uitab(views,'Title','Graph'); listTab = uitab(views,'Title','List');
-            obj.Graph = detecdivui.PipelineGraph(graphTab,'pipeline-graph');
+            obj.LaunchButton = uibutton(runActions,'Text','Run','Enable','off','Tag','pipeline-launch', ...
+                'ButtonPushedFcn',@(~,~)obj.launchRun());
+            obj.StepsTab = uitab(obj.Tabs,'Title','Module');
+            stepsGrid = uigridlayout(obj.StepsTab,[3 1],'Padding',[4 4 4 4]);
+            stepsGrid.RowHeight = {56,'1x',28};
+            obj.Graph = detecdivui.PipelineGraph(hidden,'pipeline-graph');
             obj.Graph.OnSelect = detecdivui.Callback(obj,'widgetEvent','select');
             obj.Graph.OnToggle = detecdivui.Callback(obj,'widgetEvent','toggle');
-            listGrid = uigridlayout(listTab,[1 1]); listGrid.Padding = [0 0 0 0];
-            obj.Steps = uitable(listGrid,'Data',cell(0,3),'RowName',{}, ...
-                'ColumnName',{'Step','Type','State'},'ColumnWidth',{'auto',70,65}, ...
-                'Tag','pipeline-steps','Tooltip','Select a step to inspect its parameters', ...
+            obj.Steps = uitable(legacy,'Data',cell(0,3),'Tag','pipeline-steps', ...
                 'CellSelectionCallback',@(~,event)obj.selectStep(event));
-            moduleActions = uigridlayout(stepsGrid,[1 4]); moduleActions.Padding = [0 0 0 0];
-            moduleActions.ColumnWidth = {'1x',126,100,100};
+            moduleActions = uigridlayout(stepsGrid,[2 3]); moduleActions.Padding = [0 0 0 0];
+            moduleActions.ColumnWidth = {'1x','1x','1x'};
+            moduleActions.RowHeight = {22,28};
             obj.ModuleLabel = uilabel(moduleActions,'Text','—','Interpreter','none','Tag','pipeline-selected-module');
-            obj.StaticButton = uibutton(moduleActions,'Text','Static Parameters...','Enable','off', ...
+            obj.ModuleLabel.Layout.Column = [1 3];
+            obj.StaticButton = uibutton(moduleActions,'Text','Static...' ,'Enable','off', ...
                 'Tag','pipeline-static-parameters','ButtonPushedFcn',@(~,~)obj.openStaticParameters());
-            obj.EditModuleButton = uibutton(moduleActions,'Text','Edit Module...','Enable','off', ...
+            obj.EditModuleButton = uibutton(moduleActions,'Text','Edit...' ,'Enable','off', ...
                 'Tag','pipeline-edit-module','Tooltip','Edit the selected module in Pipeline Designer', ...
                 'ButtonPushedFcn',@(~,~)obj.editModule());
             obj.ChangeTypeButton = uibutton(moduleActions,'Text','Change Type...','Enable','off', ...
                 'Tag','pipeline-change-type','Tooltip','Replace the selected module using the existing module catalogue', ...
                 'ButtonPushedFcn',@(~,~)obj.editModule('',true));
             obj.ParameterViews = uitabgroup(stepsGrid,'Tag','pipeline-parameter-views');
+            obj.ParameterViews.Layout.Row = 2;
             obj.BindingsTab = uitab(obj.ParameterViews,'Title','Parameter Bindings','Tag','pipeline-bindings-tab');
             obj.RunParametersTab = uitab(obj.ParameterViews,'Title','Run Parameters','Tag','pipeline-run-parameters-tab');
             bindings = uigridlayout(obj.BindingsTab,[2 1]); bindings.Padding = [4 4 4 4];
@@ -219,7 +264,7 @@ classdef PipelineWidget < handle
                 'Tooltip','Use the template value for this run parameter', ...
                 'ButtonPushedFcn',@(~,~)obj.resetParameter());
             checks = uigridlayout(stepsGrid,[1 2]); checks.Padding = [0 0 0 0];
-            checks.Layout.Row = 5; stepsGrid.RowHeight = {'1x',28,'1x',0,28};
+            checks.Layout.Row = 3;
             checks.ColumnWidth = {'1x','1x'};
             obj.Validate = uibutton(checks,'Text','Validate','Enable','off','Tag','pipeline-validate', ...
                 'Tooltip','Validate template contracts against the selected target', ...
@@ -228,87 +273,48 @@ classdef PipelineWidget < handle
                 'Tooltip','Resolve bindings and check prerequisites without executing steps', ...
                 'ButtonPushedFcn',@(~,~)obj.check('dry'));
             obj.ChecksTab = uitab(obj.Tabs,'Title','Checks');
-            checksGrid = uigridlayout(obj.ChecksTab,[1 1]); checksGrid.Padding = [4 4 4 4];
+            checksGrid = uigridlayout(obj.ChecksTab,[2 1],'Padding',[4 4 4 4]);
+            checksGrid.RowHeight = {'1x',28};
             obj.Checks = uitable(checksGrid,'Data',cell(0,2),'RowName',{}, ...
                 'ColumnName',{'Level','Message'},'ColumnWidth',{65,'auto'},'Tag','pipeline-checks');
-            runsTab = uitab(obj.Tabs,'Title','Runs');
-            runsGrid = uigridlayout(runsTab,[3 1]); runsGrid.Padding = [4 4 4 4];
-            runsGrid.RowHeight = {'1x','1x',28};
-            obj.Runs = uitable(runsGrid,'Data',cell(0,2),'RowName',{}, ...
-                'ColumnName',{'Run','Status'},'ColumnWidth',{'auto',80},'Tag','pipeline-runs', ...
-                'CellSelectionCallback',@(~,event)obj.selectRun(event));
-            details = uitabgroup(runsGrid);
-            summary = uitab(details,'Title','Summary');
-            nodes = uitab(details,'Title','Steps'); issues = uitab(details,'Title','Issues');
-            grid = uigridlayout(summary,[1 1]); grid.Padding = [0 0 0 0];
-            obj.RunSummary = uitable(grid,'Data',cell(0,2),'RowName',{}, ...
-                'ColumnName',{'','Value'},'ColumnWidth',{90,'auto'},'Tag','pipeline-run-summary');
-            nodeViews = uitabgroup(nodes);
-            nodeGraph = uitab(nodeViews,'Title','Graph'); nodeList = uitab(nodeViews,'Title','List');
-            obj.RunGraph = detecdivui.PipelineGraph(nodeGraph,'pipeline-run-graph');
-            grid = uigridlayout(nodeList,[1 1]); grid.Padding = [0 0 0 0];
-            obj.RunNodes = uitable(grid,'Data',cell(0,3),'RowName',{}, ...
-                'ColumnName',{'Step','Status','Seconds'},'ColumnWidth',{'auto',70,65},'Tag','pipeline-run-nodes');
-            grid = uigridlayout(issues,[1 1]); grid.Padding = [0 0 0 0];
-            obj.RunIssues = uitable(grid,'Data',cell(0,1),'RowName',{}, ...
-                'ColumnName',{'Message'},'ColumnWidth',{'auto'},'Tag','pipeline-run-issues');
-            actions = uigridlayout(runsGrid,[1 4]); actions.Padding = [0 0 0 0];
-            actions.ColumnWidth = {'1x','1x','1x','1x'};
-            obj.Inspect = uibutton(actions,'Text','Review','Enable','off', ...
-                'Tag','pipeline-inspect-run','Tooltip','Read the selected run review and event log', ...
-                'ButtonPushedFcn',@(~,~)obj.reviewRun());
-            obj.MoreRun = uibutton(actions,'Text','More...','Enable','off','Tag','pipeline-more-run', ...
-                'Tooltip','Open the existing detailed run inspector', ...
-                'ButtonPushedFcn',@(~,~)obj.inspectRun());
-            uibutton(actions,'Text','Refresh','Tag','pipeline-refresh', ...
-                'Tooltip','Refresh steps and project runs from live objects', ...
-                'ButtonPushedFcn',@(~,~)obj.refresh());
-            obj.UseRunPipeline = uibutton(actions,'Text','Use Pipeline','Enable','off', ...
-                'Tag','pipeline-use-run','Tooltip','Create an editable draft from the saved run pipeline', ...
-                'ButtonPushedFcn',@(~,~)obj.useRunPipeline());
-            obj.Tabs.SelectedTab = obj.StepsTab;
-            obj.Status = uilabel(root,'Text','Ready','Interpreter','none','Tag','pipeline-status');
-            % The dialog edits the same controls/model used by context/save.
-            compact = uigridlayout(parent,[7 1]); compact.Padding = [8 6 8 6];
-            compact.RowHeight = {164,22,'1x',22,28,28,24};
-            obj.LibraryPanel = uipanel(compact,'BorderType','none','Tag','pipeline-library-panel');
-            obj.LibraryPanel.Layout.Row = 1;
-            obj.ViewName = uilabel(compact,'Text','Pipeline','Interpreter','none', ...
-                'FontWeight','bold','Tag','pipeline-view-name'); obj.ViewName.Layout.Row = 2;
-            runMenu = uicontextmenu(ancestor(parent,'figure'));
-            uimenu(runMenu,'Text','Use Pipeline','Tag','pipeline-use-run-menu', ...
-                'Enable','off','MenuSelectedFcn',@(~,~)obj.useRunPipeline());
-            obj.ViewName.ContextMenu = runMenu;
-            obj.GraphPanel = uipanel(compact,'BorderType','none','Tag','pipeline-graph-panel');
-            obj.GraphPanel.Layout.Row = 3;
-            obj.CompactGraph = detecdivui.PipelineGraph(obj.GraphPanel,'pipeline-compact-graph');
-            obj.createLibrary();
-            obj.CompactGraph.OnSelect = detecdivui.Callback(obj,'widgetEvent','openStep');
-            obj.RunState = uilabel(compact,'Text','Draft','Tag','pipeline-run-state','Interpreter','none');
-            obj.RunState.Layout.Row = 4;
-            buttons = uigridlayout(compact,[1 2]); buttons.Padding = [0 0 0 0]; buttons.Layout.Row = 5;
-            buttons.ColumnWidth = {'1x','1x'}; obj.MainActions = buttons;
-            obj.NewRun.Parent = buttons; obj.NewRun.Layout.Row = 1; obj.NewRun.Layout.Column = 1;
-            obj.SettingsButton = uibutton(buttons,'Text','Settings...','Tag','pipeline-settings','Enable','off', ...
-                'Tooltip','Edit the current run configuration','ButtonPushedFcn',@(~,~)obj.openSettings('Run'));
-            buttons = uigridlayout(compact,[1 3]); buttons.Padding = [0 0 0 0]; buttons.Layout.Row = 6;
-            uibutton(buttons,'Text','Plan...','Tag','pipeline-plan','Tooltip','Propose a workflow from an intended outcome', ...
-                'ButtonPushedFcn',@(~,~)obj.openPlanner());
-            uibutton(buttons,'Text','Refresh','Tooltip','Refresh the selected run and its review', ...
-                'ButtonPushedFcn',@(~,~)obj.refreshSelectedRun());
-            uibutton(buttons,'Text','Details...','Tooltip','Open checks and run details', ...
-                'ButtonPushedFcn',@(~,~)obj.openSettings('Runs'));
-            obj.Status.Parent = compact; obj.Status.Layout.Row = 7; obj.Status.Layout.Column = 1;
-            obj.Progress = detecdivui.Progress(compact,obj.Status,'pipeline-progress');
-            root.RowHeight = {0,0,0,0,'1x',28};
-            footer = uigridlayout(root,[1 2]); footer.Padding = [0 0 0 0]; footer.Layout.Row = 6;
-            uibutton(footer,'Text','Done','ButtonPushedFcn',@(~,~)set(obj.SettingsFigure,'Visible','off'));
-            advanced = findall(obj.SettingsFigure,'Tag','pipeline-editor');
-            advanced.Parent = footer; advanced.Layout.Row = 1; advanced.Layout.Column = 2; advanced.Text = 'Advanced...';
+            checks.Parent = checksGrid; checks.Layout.Row = 2;
             define = uibutton(checks,'Text','Define ROIs...','Tag','pipeline-define-rois', ...
                 'Tooltip','Define ROIs on the main image','ButtonPushedFcn',@(~,~)obj.defineROIs());
             define.Layout.Row = 1; define.Layout.Column = 3;
             checks.ColumnWidth = {'1x','1x','1x'};
+            obj.RunDetails = uigridlayout(runBody,[3 1],'Padding',[0 0 0 0],'Visible','off');
+            obj.RunDetails.Layout.Row = 1; obj.RunDetails.Layout.Column = 1;
+            obj.RunDetails.RowHeight = {'1x','1x',28};
+            obj.RunSummary = uitable(obj.RunDetails,'Data',cell(0,2),'RowName',{}, ...
+                'ColumnName',{'','Value'},'ColumnWidth',{85,'auto'},'Tag','pipeline-run-summary');
+            obj.RunNodes = uitable(obj.RunDetails,'Data',cell(0,3),'RowName',{}, ...
+                'ColumnName',{'Step','Outcome','Seconds'},'ColumnWidth',{'auto',70,65},'Tag','pipeline-run-nodes');
+            obj.Runs = uitable(legacy,'Data',cell(0,2),'Tag','pipeline-runs', ...
+                'CellSelectionCallback',@(~,event)obj.selectRun(event));
+            obj.RunIssues = uitable(legacy,'Data',cell(0,1),'Tag','pipeline-run-issues');
+            obj.RunGraph = detecdivui.PipelineGraph(hidden,'pipeline-run-graph');
+            actions = uigridlayout(obj.RunDetails,[1 3],'Padding',[0 0 0 0]);
+            obj.Inspect = uibutton(actions,'Text','Review','Enable','off','Tag','pipeline-inspect-run', ...
+                'ButtonPushedFcn',@(~,~)obj.reviewRun());
+            obj.MoreRun = uibutton(actions,'Text','Details...','Enable','off','Tag','pipeline-more-run', ...
+                'ButtonPushedFcn',@(~,~)obj.inspectRun());
+            obj.UseRunPipeline = uibutton(actions,'Text','Use Pipeline','Enable','off','Tag','pipeline-use-run', ...
+                'ButtonPushedFcn',@(~,~)obj.useRunPipeline());
+            obj.Tabs.SelectedTab = obj.RunTab;
+            obj.RunState = uilabel(legacy,'Text','Draft','Tag','pipeline-run-state','Interpreter','none');
+            obj.NewRun.Parent = leftActions; obj.NewRun.Layout.Row = 1; obj.NewRun.Layout.Column = 1;
+            uibutton(leftActions,'Text','Plan...','Tag','pipeline-plan', ...
+                'ButtonPushedFcn',@(~,~)obj.openPlanner());
+            uibutton(leftActions,'Text','Refresh','Tag','pipeline-refresh', ...
+                'ButtonPushedFcn',@(~,~)obj.refreshSelectedRun());
+            footer = uigridlayout(root,[1 3],'Padding',[0 0 0 0],'ColumnSpacing',4);
+            obj.SettingsButton = uibutton(footer,'Text','Run Settings','Enable','off', ...
+                'Tag','pipeline-settings','ButtonPushedFcn',@(~,~)obj.openSettings('Run'));
+            obj.Save.Parent = footer; obj.Save.Layout.Row = 1; obj.Save.Layout.Column = 2;
+            advanced = findall(hidden,'Tag','pipeline-editor');
+            advanced.Parent = footer; advanced.Layout.Row = 1; advanced.Layout.Column = 3; advanced.Text = 'Advanced...';
+            obj.Status = uilabel(compact,'Text','Ready','Interpreter','none','Tag','pipeline-status');
+            obj.Progress = detecdivui.Progress(compact,obj.Status,'pipeline-progress');
             obj.FollowTimer = timer('ExecutionMode','fixedSpacing','Period',1.5,'BusyMode','drop', ...
                 'Tag','DetecDivPipelineFollow','TimerFcn', ...
                 {@detecdivui.Callback.event,detecdivui.Callback(obj,'widgetEvent','follow')});
@@ -318,11 +324,11 @@ classdef PipelineWidget < handle
         function openSettings(obj,page)
             if nargin < 2, page = 'Run'; end
             if ~obj.syncAdvanced(), return; end
-            if ~strcmp(page,'Runs') && ~obj.loadSelectedRun(), return; end
+            if strcmp(page,'Steps'), page = 'Module'; end
+            if strcmp(page,'Runs'), page = 'Run'; end
             tabs = obj.Tabs.Children;
             index = find(strcmp({tabs.Title},page),1);
             if ~isempty(index), obj.Tabs.SelectedTab = tabs(index); end
-            obj.SettingsFigure.Visible = 'on'; figure(obj.SettingsFigure);
         end
         function openPlanner(obj,intent)
             if nargin<2, intent = ''; end
@@ -454,7 +460,6 @@ classdef PipelineWidget < handle
             if ~isempty(obj.Planner) && isvalid(obj.Planner), delete(obj.Planner); end
             if isgraphics(obj.PlanHistoryFigure), delete(obj.PlanHistoryFigure); end
             if ~isempty(obj.FollowTimer) && isvalid(obj.FollowTimer), stop(obj.FollowTimer); delete(obj.FollowTimer); end
-            if ~isempty(obj.SettingsFigure) && isvalid(obj.SettingsFigure), delete(obj.SettingsFigure); end
             if ~isempty(obj.AdvancedEditor) && isvalid(obj.AdvancedEditor)
                 editor = obj.AdvancedEditor; editor.clearViewerBridge();
                 if ~editor.viewerHasActiveRun(), delete(editor); end
@@ -492,7 +497,7 @@ classdef PipelineWidget < handle
                 case 'graphStatus', obj.setStatus(varargin{1});
                 case 'graphView', obj.selectCompactView('pipeline');
                 case 'library', obj.showLibrary();
-                case 'librarySelect', obj.selectLibraryItem();
+                case 'librarySelect', obj.selectLibraryItem(varargin{:});
                 case 'libraryOpen', obj.openLibrarySelection();
                 case 'libraryCopy', obj.copyLibraryPath();
                 case 'libraryClear', obj.clearRecentPipelines();
@@ -508,7 +513,6 @@ classdef PipelineWidget < handle
                 if ~obj.syncAdvanced()
                     obj.NewRun.Enable = 'off'; obj.SettingsButton.Enable = 'off'; obj.SaveRun.Enable = 'off'; return;
                 end
-                obj.SettingsFigure.Visible = 'off';
             end
             obj.Session = session;
             project = session.Project;
@@ -533,9 +537,8 @@ classdef PipelineWidget < handle
             if obj.SelectedStep > 0 && ~isempty(obj.Template) && obj.SelectedStep <= numel(obj.Template.nodes)
                 obj.showParams(obj.SelectedStep);
             end
-            previousRuns = obj.RunObjects;
             obj.invalidate(); obj.refreshRuns();
-            if changedProject || ~isequal(previousRuns,obj.RunObjects), obj.refreshLibrary(); end
+            obj.refreshLibrary();
             obj.updateGraph();
             obj.draftNotice();
         end
@@ -631,8 +634,9 @@ classdef PipelineWidget < handle
         end
         function template = openLibrarySelection(obj)
             template = [];
-            if isempty(obj.LibraryTree.SelectedNodes), return; end
-            data = obj.LibraryTree.SelectedNodes(1).UserData;
+            selection = obj.LibraryTable.Selection;
+            if isempty(selection), return; end
+            data = obj.LibraryRows{selection(1)};
             if ~isstruct(data) || ~isfield(data,'kind'), return; end
             if strcmp(data.kind,'recent')
                 template = obj.openRecent(data.path);
@@ -705,7 +709,6 @@ classdef PipelineWidget < handle
                 if isempty(editor), return; end
                 selected = find(strcmp({obj.Template.nodes.id},nodeId),1);
                 if ~isempty(selected), obj.showParams(selected); end
-                obj.SettingsFigure.Visible = 'off';
                 if changeType, editor.changeViewerModuleType(nodeId); end
             catch err, obj.setStatus(err.message);
             end
@@ -1104,6 +1107,7 @@ classdef PipelineWidget < handle
             activity = obj.Progress.begin('Saving run...'); %#ok<NASGU>
             try
                 draft = obj.draftRun(); project = obj.Session.Project;
+                detecdiv_local_run_lock('assert',project);
                 assert(~isempty(project.io.path) && isfolder(fullfile(project.io.path,project.io.file)), ...
                     'detecdivui:ProjectPath','Save the project before saving a run.');
                 settings = obj.Setup.values(); id = strtrim(settings.runId);
@@ -1141,6 +1145,39 @@ classdef PipelineWidget < handle
                 obj.Draft.configure(settings); obj.Setup.load(settings);
                 obj.refreshRuns(); obj.setStatus(['Run saved: ' run.runId]);
                 obj.RunPicker.Value = run.runId; obj.selectCompactRun();
+            catch err
+                run = []; obj.setStatus(err.message);
+            end
+        end
+        function launchRun(obj)
+            if obj.Busy || ~isempty(obj.selectedRun()), return; end
+            [ok,~] = obj.check('validate');
+            if ~ok, return; end
+            settings = obj.Setup.values();
+            if strcmp(settings.executionTarget,'local_wsl')
+                obj.openEditor();
+                return;
+            end
+            run = obj.saveRun();
+            if isempty(run), return; end
+            project = obj.Session.Project;
+            activity = obj.Progress.begin('Submitting run...'); %#ok<NASGU>
+            try
+                if strcmp(settings.executionTarget,'hub')
+                    detecdiv_hub_submit_pipeline_run(run,project);
+                else
+                    snapshot = detecdivui.ProjectRuns.snapshot(run);
+                    snapshot.setPath(fullfile(run.path,'pipeline_snapshot'));
+                    pipelineSave(snapshot,'Artifacts',false,'Audit',false);
+                    snapshotFile = fullfile(snapshot.path,'pipeline.json');
+                    detecdiv_local_submit_pipeline_run(run,project,snapshotFile, ...
+                        'TemplateSnapshotPath',snapshotFile, ...
+                        'CompletionCallback',@(result,~,~)obj.runFinished(project,run,result));
+                    run.status = 'queued';
+                end
+                obj.Tabs.SelectedTab = obj.RunTab;
+                obj.selectCompactRun();
+                obj.setStatus(['Submitted ' run.runId]);
             catch err
                 obj.setStatus(err.message);
             end
@@ -1239,7 +1276,6 @@ classdef PipelineWidget < handle
                     obj.AdvancedEditor = editor;
                     editor.configureViewerBridge(detecdivui.Callback(obj,'widgetEvent','advanced'), ...
                         detecdivui.Callback(obj,'widgetEvent','editorROIs'));
-                    obj.SettingsFigure.Visible = 'off';
                 end
             catch err
                 obj.setStatus(err.message);
@@ -1357,7 +1393,6 @@ classdef PipelineWidget < handle
             if strcmp(settings.inputSourceMode,'raw_dataloader') && ~obj.matchesRawSource(project,position,settings.rawDataPath)
                 obj.setStatus('Open the selected raw acquisition in Projects before defining ROIs on it.'); return;
             end
-            obj.SettingsFigure.Visible = 'off';
             signature = jsonencode(obj.Template.nodes(obj.SelectedStep));
             callback = detecdivui.Callback(obj,'widgetEvent','roiDefinition',token,project,position,node,signature);
             scope = struct('pipeline',obj.Template.strid,'node',node.id,'position',position,'definitionOnly',false);
@@ -1434,16 +1469,18 @@ classdef PipelineWidget < handle
                 [review,~] = pipelineRunReview(obj.RunObjects(index));
                 obj.RunReviews{index} = review; obj.showRunReview(review);
                 obj.Runs.Data{index,2} = review.status;
+                obj.updateHistory();
                 obj.setStatus(['Run ' review.status]);
             catch err
                 obj.RunIssues.Data = {err.message};
+                obj.Checks.Data = {'Error',err.message};
                 obj.setStatus(err.message);
             end
         end
     end
     methods (Access = private)
         function createLibrary(obj)
-            if isgraphics(obj.LibraryTree), return; end
+            if isgraphics(obj.LibraryTable), return; end
             grid = uigridlayout(obj.LibraryPanel,[2 1]); grid.Padding = [0 0 0 0];
             grid.RowHeight = {24,'1x'}; grid.RowSpacing = 4;
             buttons = uigridlayout(grid,[1 3]); buttons.Padding = [0 0 0 0]; buttons.ColumnWidth = {'1x',65,65};
@@ -1452,122 +1489,144 @@ classdef PipelineWidget < handle
                 'Tooltip','Create an independent pipeline','ButtonPushedFcn',@(~,~)obj.newTemplate());
             obj.LibraryOpen = uibutton(buttons,'Text','Open...','Tag','pipeline-library-file', ...
                 'Tooltip','Open a pipeline JSON file','ButtonPushedFcn',@(~,~)obj.openTemplate());
-            obj.LibraryTree = uitree(grid,'Tag','pipeline-library', ...
-                'Tooltip','Browse linked, open and recent pipelines', ...
-                'SelectionChangedFcn',{@detecdivui.Callback.event,detecdivui.Callback(obj,'widgetEvent','librarySelect')});
+            obj.LibraryTable = uitable(grid,'Tag','pipeline-library','RowName',{}, ...
+                'ColumnName',{'Pipeline','Source'},'ColumnWidth',{'auto',95}, ...
+                'SelectionType','row','Multiselect','off', ...
+                'CellSelectionCallback',@(~,event)obj.selectLibraryItem(event));
             menu = uicontextmenu(ancestor(grid,'figure'),'Tag','pipeline-recent-menu');
             obj.LibraryCopy = uimenu(menu,'Text','Copy Pipeline Path','Enable','off','Tag','pipeline-library-copy', ...
                 'MenuSelectedFcn',{@detecdivui.Callback.event,detecdivui.Callback(obj,'widgetEvent','libraryCopy')});
             uimenu(menu,'Text','Clear Recent Pipelines','Tag','pipeline-clear-recent', ...
                 'MenuSelectedFcn',{@detecdivui.Callback.event,detecdivui.Callback(obj,'widgetEvent','libraryClear')});
-            obj.LibraryTree.ContextMenu = menu;
+            obj.LibraryTable.ContextMenu = menu;
         end
         function refreshLibrary(obj)
             if obj.UpdatingLibrary, return; end
             if isempty(obj.RecentPipelines), obj.RecentPipelines = detecdivui.RecentPipelines(); end
             obj.createLibrary();
-            selected = struct();
-            if ~isempty(obj.LibraryTree.SelectedNodes), selected = obj.LibraryTree.SelectedNodes(1).UserData; end
             obj.UpdatingLibrary = true; release = onCleanup(@()obj.endLibraryUpdate());
-            obj.LibraryTree.SelectedNodes = [];
-            drawnow;
-            parent = obj.LibraryTree.Parent;
-            restoreParent = onCleanup(@()obj.restoreLibraryParent(parent));
-            obj.LibraryTree.Parent = [];
-            drawnow;
-            delete(obj.LibraryTree.Children);
             project = obj.RunsProject;
             links = detecdivui.ProjectRuns.linkedPipelines(project,obj.RunObjects);
-            linked = [];
-            if ~isempty(project)
-                linked = uitreenode(obj.LibraryTree,'Text','Linked to Project','Tag','pipeline-linked-group');
-                linked.UserData = struct('kind','group','project',project);
-            end
-            open = uitreenode(obj.LibraryTree,'Text','Open','Tag','pipeline-open-group'); open.UserData = struct('kind','group');
-            recent = uitreenode(obj.LibraryTree,'Text','Recent','Tag','pipeline-recent-group'); recent.UserData = struct('kind','group');
-            chosen = [];
-            selectedRun = obj.selectedRun();
-            for k = 1:numel(links)
-                link = links(k);
+            rows = {}; data = cell(0,2); chosen = [];
+            run = obj.selectedRun();
+            for link = reshape(links,1,[])
                 path = ''; if ~isempty(link.paths), path = link.paths{1}; end
-                node = uitreenode(linked,'Text',link.name,'Tag','pipeline-linked-item');
-                node.UserData = struct('kind','linked','link',link,'path',path);
-                if isempty(selectedRun) && ~isempty(obj.Template) && ...
-                        obj.matchesLinkedTemplate(obj.Template,link)
-                    chosen = node;
+                source = 'Project';
+                if any(arrayfun(@(item)detecdivui.ProjectRuns.coversSelection(item,obj.Session),link.runs))
+                    source = 'Current view';
                 end
-                for run = reshape(link.runs,1,[])
-                    child = uitreenode(node,'Text',obj.linkedRunLabel(run),'Tag','pipeline-linked-run');
-                    child.UserData = struct('kind','run','run',run,'project',project,'path',run.path);
-                    if isequal(run,selectedRun), chosen = child; end
-                end
-            end
-            names = cell(1,numel(obj.Templates));
-            for k = 1:numel(obj.Templates)
-                if isvalid(obj.Templates{k}), names{k} = char(string(obj.Templates{k}.strid)); end
-            end
-            for k = 1:numel(obj.Templates)
-                template = obj.Templates{k}; if ~isvalid(template), continue; end
-                if any(arrayfun(@(link)obj.matchesLinkedTemplate(template,link),links)), continue; end
-                name = char(string(template.strid)); if isempty(name), name = 'Untitled Pipeline'; end
-                path = ''; if ~isempty(template.path), path = detecdivui.RecentPipelines.normalizePath(template.path); end
-                if nnz(strcmp(names,template.strid)) > 1 && ~isempty(path), name = obj.disambiguateLibraryName(name,path); end
-                node = uitreenode(open,'Text',name,'Tag','pipeline-library-item');
-                node.UserData = struct('kind','open','template',template,'path',path);
-                if strcmp(obj.RunPicker.Value,'draft') && isequal(obj.Template,template)
-                    chosen = node;
+                rows{end+1} = struct('kind','linked','link',link,'path',path); %#ok<AGROW>
+                data(end+1,:) = {link.name,source}; %#ok<AGROW>
+                if (~isempty(run) && strcmp(detecdivui.ProjectRuns.pipelineName(run),link.name)) || ...
+                        (isempty(run) && ~isempty(obj.Template) && ...
+                        obj.matchesLinkedTemplate(obj.Template,link))
+                    chosen = numel(rows);
                 end
             end
-            recentNames = arrayfun(@(path)obj.pipelineFileLabel(path),obj.RecentPipelines.Paths,'UniformOutput',false);
+            for template = obj.Templates
+                item = template{1};
+                if ~isvalid(item) || any(arrayfun(@(link)obj.matchesLinkedTemplate(item,link),links)), continue; end
+                if ~isempty(chosen) && isequal(item,obj.Template), continue; end
+                rows{end+1} = struct('kind','open','template',item,'path',item.path); %#ok<AGROW>
+                label = item.strid;
+                if sum(strcmp(cellfun(@(p)p.strid,obj.Templates,'UniformOutput',false),label)) > 1
+                    label = obj.disambiguateLibraryName(label,item.path);
+                end
+                data(end+1,:) = {label,'Open'}; %#ok<AGROW>
+                if isempty(run) && isequal(item,obj.Template), chosen = numel(rows); end
+            end
             for path = reshape(obj.RecentPipelines.Paths,1,[])
-                alreadyOpen = any(cellfun(@(p)isvalid(p) && ~isempty(p.path) && ...
-                    detecdivui.RecentPipelines.samePath(p.path,path),obj.Templates));
-                linkedPath = any(arrayfun(@(link)any(cellfun(@(candidate) ...
-                    detecdivui.RecentPipelines.samePath(candidate,path),link.paths)),links));
-                if alreadyOpen || linkedPath, continue; end
-                name = obj.pipelineFileLabel(path);
-                if nnz(strcmp(recentNames,name)) > 1, name = obj.disambiguateLibraryName(name,path); end
-                node = uitreenode(recent,'Text',name,'Tag','pipeline-library-item');
-                node.UserData = struct('kind','recent','path',char(path));
-                if isstruct(selected) && isfield(selected,'kind') && strcmp(selected.kind,'recent') && ...
-                    detecdivui.RecentPipelines.samePath(path,selected.path), chosen = node; end
+                if any(cellfun(@(item)~isempty(item.path) && ...
+                        detecdivui.RecentPipelines.samePath(item.path,path),rows)), continue; end
+                rows{end+1} = struct('kind','recent','path',char(path)); %#ok<AGROW>
+                data(end+1,:) = {obj.pipelineFileLabel(path),'Recent'}; %#ok<AGROW>
             end
-            clear restoreParent;
-            expand(open); expand(recent);
-            if ~isempty(linked), expand(linked); end
-            if ~isempty(chosen)
-                if strcmp(chosen.Tag,'pipeline-linked-run'), expand(chosen.Parent); end
-                if strcmp(chosen.Tag,'pipeline-linked-item'), expand(chosen); end
-                obj.LibraryTree.SelectedNodes = chosen;
-            end
-            obj.selectLibraryItem(false);
+            obj.LibraryRows = rows; obj.LibraryTable.UserData = rows;
+            if ~isequal(obj.LibraryTable.Data,data), obj.LibraryTable.Data = data; end
+            if ~isequal(obj.LibraryTable.Selection,chosen), obj.LibraryTable.Selection = chosen; end
+            obj.updateHistory();
         end
         function endLibraryUpdate(obj)
             obj.UpdatingLibrary = false;
         end
-        function restoreLibraryParent(obj,parent)
-            if isgraphics(obj.LibraryTree) && isgraphics(parent)
-                obj.LibraryTree.Parent = parent;
-                obj.LibraryTree.Layout.Row = 2;
+        function selectLibraryItem(obj,event)
+            if obj.UpdatingLibrary, return; end
+            if isempty(event.Indices), obj.updateHistory(); return; end
+            index = event.Indices(1,1);
+            if index > numel(obj.LibraryRows), return; end
+            obj.LibraryTable.Selection = index;
+            template = obj.openLibrarySelection(); obj.updateHistory();
+            if ~isempty(template), obj.Tabs.SelectedTab = obj.RunTab; end
+        end
+        function updateHistory(obj)
+            selected = obj.LibraryTable.Selection;
+            runs = pipelineRun.empty;
+            path = '';
+            if ~isempty(selected) && selected(1)<=numel(obj.LibraryRows)
+                item = obj.LibraryRows{selected(1)}; path = item.path;
+                if strcmp(item.kind,'linked'), runs = item.link.runs; end
+            end
+            obj.LibraryCopy.UserData = path;
+            obj.LibraryCopy.Enable = obj.onOff(~isempty(path));
+            obj.HistoryRows = runs;
+            data = cell(numel(runs),3);
+            for k = 1:numel(runs)
+                date = runs(k).updatedAt;
+                if isempty(date), date = runs(k).createdAt; end
+                data(k,:) = {runs(k).runId,date,obj.outcome(runs(k))};
+            end
+            if ~isequal(obj.HistoryTable.Data,data), obj.HistoryTable.Data = data; end
+            run = obj.selectedRun(); row = [];
+            if ~isempty(run), row = find(arrayfun(@(item)isequal(item,run),runs),1); end
+            if ~isequal(obj.HistoryTable.Selection,row), obj.HistoryTable.Selection = row; end
+            visible = obj.onOff(~isempty(runs));
+            height = 0;
+            if ~isempty(runs), height = min(135,45+22*numel(runs)); end
+            if ~strcmp(obj.HistoryPanel.Visible,visible), obj.HistoryPanel.Visible = visible; end
+            if obj.BrowserGrid.RowHeight{2} ~= height, obj.BrowserGrid.RowHeight{2} = height; end
+        end
+        function selectHistory(obj,event)
+            if obj.UpdatingLibrary || isempty(event.Indices), return; end
+            row = event.Indices(1,1);
+            if row <= numel(obj.HistoryRows)
+                if obj.selectProjectRun(obj.HistoryRows(row).runId,obj.RunsProject), obj.reviewRun(); end
             end
         end
-        function selectLibraryItem(obj,activate)
-            if nargin < 2, activate = true; end
-            if activate && obj.UpdatingLibrary, return; end
-            obj.LibraryCopy.Enable = 'off'; obj.LibraryCopy.UserData = '';
-            obj.LibraryTree.Tooltip = 'Browse linked, open and recent pipelines';
-            obj.LibraryCopy.Text = 'Copy Pipeline Path';
-            if isempty(obj.LibraryTree.SelectedNodes), return; end
-            data = obj.LibraryTree.SelectedNodes(1).UserData;
-            if ~isstruct(data) || ~isfield(data,'path'), return; end
-            if strcmp(data.kind,'run'), obj.LibraryCopy.Text = 'Copy Run Folder'; end
-            if ~isempty(data.path)
-                obj.LibraryTree.Tooltip = data.path;
-                obj.LibraryCopy.Enable = 'on'; obj.LibraryCopy.UserData = data.path;
+        function returnToDraft(obj)
+            if isempty(obj.openLibrarySelection()), return; end
+            obj.Tabs.SelectedTab = obj.RunTab;
+        end
+        function resizeWorkspace(~,panel,grid,settings)
+            width = panel.InnerPosition(3);
+            if width >= 580
+                if ~isequal(grid.ColumnWidth,{'1x','1x'}), grid.ColumnWidth = {'1x','1x'}; end
+                if settings.Layout.Column == 2, return; end
+                settings.Layout.Column = 2; settings.Layout.Row = 1;
+                grid.RowHeight = {'1x'};
             else
-                obj.LibraryTree.Tooltip = 'Unsaved pipeline';
+                widths = {'1x'};
+                if width < 250, widths = {250}; end
+                if settings.Layout.Row ~= 2
+                    grid.RowHeight = {500,540};
+                    settings.Layout.Row = 2; settings.Layout.Column = 1;
+                end
+                if ~isequal(grid.ColumnWidth,widths), grid.ColumnWidth = widths; end
             end
-            if activate, obj.openLibrarySelection(); end
+        end
+        function runFinished(obj,project,run,result)
+            if ~isvalid(obj), return; end
+            [loaded,~] = pipelineRunLoad(run.path);
+            if ~isempty(loaded)
+                runs = detecdivui.ProjectRuns.cached(project);
+                index = find(strcmp({runs.runId},run.runId),1);
+                if ~isempty(index), runs(index) = loaded; project.processing.pipelineRun = runs; end
+            elseif isfield(result,'status')
+                run.status = char(string(result.status));
+            end
+            if isequal(project,obj.RunsProject)
+                obj.refreshRuns(); obj.refreshLibrary();
+                if ~isempty(obj.selectedRun()), obj.reviewRun(); end
+            end
         end
         function template = openLinkedPipeline(obj,link)
             template = [];
@@ -1581,8 +1640,10 @@ classdef PipelineWidget < handle
             if isempty(template)
                 activity = obj.Progress.begin('Opening linked pipeline...'); %#ok<NASGU>
                 for k = 1:numel(link.paths)
+                    path = link.paths{k};
+                    if detecdivui.ProjectRuns.isSnapshotPath(path), continue; end
                     try
-                        candidate = pipelineLoad(link.paths{k});
+                        candidate = pipelineLoad(path);
                         if ~isempty(candidate) && strcmp(candidate.strid,link.name)
                             template = candidate; break;
                         end
@@ -1599,23 +1660,24 @@ classdef PipelineWidget < handle
                 end
                 return;
             end
-            for k = numel(link.runs):-1:1
-                run = link.runs(k);
-                if isfield(run.ctx,'pipelineSpec') && isfield(run.ctx.pipelineSpec,'nodes')
-                    obj.selectProjectRun(run.runId,obj.Session.Project);
-                    obj.setStatus(['Pipeline source unavailable · Saved run: ' run.runId]);
-                    return;
-                end
+            run = detecdivui.ProjectRuns.latestSnapshot(link.runs);
+            if ~isempty(run)
+                template = obj.templateForRun(run);
+                obj.addTemplate(template); obj.selectDraft();
+                obj.setStatus(['Pipeline source unavailable · Definition from ' run.runId]);
+                return;
             end
             obj.setStatus(['Pipeline source unavailable: ' link.name]);
         end
-        function yes = matchesLinkedTemplate(~,template,link)
-            yes = ~isempty(template.path) && strcmp(template.strid,link.name) && ...
-                any(cellfun(@(path)detecdivui.RecentPipelines.samePath(template.path,path),link.paths));
-        end
-        function label = linkedRunLabel(~,run)
-            label = char(string(run.runId));
-            if ~isempty(run.status), label = [label ' · ' char(string(run.status))]; end
+        function yes = matchesLinkedTemplate(obj,template,link)
+            yes = false;
+            if ~strcmp(template.strid,link.name), return; end
+            if ~isempty(template.path)
+                yes = any(cellfun(@(path)detecdivui.RecentPipelines.samePath(template.path,path),link.paths));
+            else
+                yes = any(arrayfun(@(item)isequal(item.project,obj.RunsProject) && ...
+                    isequal(item.template,template) && any(strcmp({link.runs.runId},item.run.runId)),obj.RunTemplates));
+            end
         end
         function copyLibraryPath(obj)
             if isempty(obj.LibraryCopy.UserData), return; end
@@ -1687,6 +1749,7 @@ classdef PipelineWidget < handle
                 return;
             end
             obj.Graph.OnToggle = [];
+            obj.CompactGraph.OnToggle = [];
             obj.Graph.show(p.viewNodes,p.viewEdges,0,true(1,numel(p.viewNodes)),p.statuses);
             obj.CompactGraph.show(p.viewNodes,p.viewEdges,0,true(1,numel(p.viewNodes)),p.statuses);
             label = 'Proposal'; if p.applied, label = 'Workflow draft'; end
@@ -1733,12 +1796,7 @@ classdef PipelineWidget < handle
         end
         function followRun(obj)
             if obj.Busy || obj.Syncing || obj.UpdatingLibrary, return; end
-            for node = reshape(findall(obj.LibraryTree,'Tag','pipeline-linked-run'),1,[])
-                run = node.UserData.run;
-                if ~isvalid(run), continue; end
-                label = obj.linkedRunLabel(run);
-                if ~strcmp(node.Text,label), node.Text = label; end
-            end
+            obj.updateHistory();
             if ~isempty(obj.Proposal) || isempty(obj.RunPicker) || ~isvalid(obj.RunPicker) || ...
                     strcmp(obj.RunPicker.Value,'draft') || isempty(obj.RunObjects), return; end
             index = find(strcmp({obj.RunObjects.runId},obj.RunPicker.Value),1);
@@ -1747,7 +1805,7 @@ classdef PipelineWidget < handle
             if isfield(run.progress,'message') && ~isempty(run.progress.message)
                 obj.RunState.Tooltip = char(string(run.progress.message));
             end
-            obj.Runs.Data{index,2} = run.status;
+            obj.Runs.Data{index,2} = obj.outcome(run);
             if isgraphics(obj.CompactRuns)
                 obj.CompactRuns.Data{index,2} = run.status;
                 obj.CompactRuns.Data{index,4} = run.updatedAt;
@@ -1779,21 +1837,25 @@ classdef PipelineWidget < handle
             if strcmp(obj.RunPicker.Value,'draft')
                 obj.openSettings('Steps'); obj.showParams(index);
             else
-                obj.openSettings('Runs');
+                obj.openSettings('Run');
+                obj.selectSavedStep(index);
             end
         end
         function selectCompactRun(obj)
             if ~obj.ApplyingProposal && ~isempty(obj.Proposal), obj.cancelProposal(); end
             if strcmp(obj.RunPicker.Value,'draft')
                 obj.Inspect.UserData = []; obj.Inspect.Enable = 'off'; obj.MoreRun.Enable = 'off';
-                obj.UseRunPipeline.Enable = 'off'; obj.RunState.Text = 'Draft'; obj.updateGraph();
+                obj.UseRunPipeline.Enable = 'off';
+                if ~isempty(fieldnames(obj.LastRunReview)), obj.Checks.Data = cell(0,2); end
+                obj.LastRunReview = struct(); obj.RunState.Text = 'Draft'; obj.updateGraph();
                 obj.refreshLibrary(); return;
             end
             index = find(strcmp({obj.RunObjects.runId},obj.RunPicker.Value),1);
             if ~isempty(index), obj.selectRun(struct('Indices',[index 1])); end
         end
         function refreshSelectedRun(obj)
-            obj.refreshProjectRuns();
+            if isempty(obj.Session) || isempty(obj.Session.Project), obj.refresh();
+            else, obj.refreshProjectRuns(); end
             if ~strcmp(obj.RunPicker.Value,'draft'), obj.selectCompactRun(); obj.reviewRun(); end
         end
         function selectTemplate(obj)
@@ -1892,6 +1954,7 @@ classdef PipelineWidget < handle
             end
             obj.Graph.show(obj.Template.nodes,obj.Template.edges,obj.SelectedStep,obj.includedSteps());
             if strcmp(obj.RunPicker.Value,'draft')
+                obj.CompactGraph.OnToggle = detecdivui.Callback(obj,'widgetEvent','toggle');
                 obj.CompactGraph.show(obj.Template.nodes,obj.Template.edges,obj.SelectedStep,obj.includedSteps());
                 obj.RunState.Text = sprintf('Draft · %d / %d steps',nnz(obj.includedSteps()),numel(obj.Template.nodes));
             end
@@ -1904,6 +1967,7 @@ classdef PipelineWidget < handle
         end
         function toggleStep(obj,index)
             if isempty(obj.Template) || index > numel(obj.Template.nodes), return; end
+            if ~isempty(obj.selectedRun()), return; end
             node = obj.Template.nodes(index);
             if isfield(node,'enabled') && ~node.enabled, obj.setStatus('Enable this step in Editor first'); return; end
             included = obj.includedSteps(); included(index) = ~included(index);
@@ -2148,11 +2212,19 @@ classdef PipelineWidget < handle
             if isempty(event.Indices), return; end
             obj.SelectedBinding = 0; obj.BindingApply.Enable = 'off'; obj.BindingReset.Enable = 'off';
             obj.BindingChoice.Enable = 'off'; obj.BindingScope.Enable = 'off'; obj.clearParamEditor();
-            if strcmp(obj.SettingsFigure.Visible,'on'), obj.Tabs.SelectedTab = ancestor(obj.Runs,'uitab'); end
             obj.Inspect.UserData = event.Indices(1,1); obj.Inspect.Enable = 'on';
             obj.UseRunPipeline.Enable = 'on';
             obj.RunPicker.Value = obj.RunObjects(obj.Inspect.UserData).runId;
+            obj.ModuleLabel.Text = 'Select a pipeline to edit a module';
+            obj.ModuleLabel.Tooltip = '';
+            obj.StaticButton.Enable = 'off'; obj.EditModuleButton.Enable = 'off';
+            obj.ChangeTypeButton.Enable = 'off';
+            obj.BindingTable.Data = cell(0,4); obj.BindingRows = struct([]);
+            obj.Params.Data = cell(0,3); obj.ParamKeys = {}; obj.ParamSpecs = struct([]);
+            obj.SelectedStep = 0;
             obj.updateViewIdentity(); obj.refreshLibrary();
+            obj.Tabs.SelectedTab = obj.RunTab;
+            obj.Checks.Data = cell(0,2);
             if ~isempty(obj.RunReviews{obj.Inspect.UserData})
                 obj.MoreRun.Enable = 'on'; obj.showRunReview(obj.RunReviews{obj.Inspect.UserData}); return;
             end
@@ -2177,9 +2249,19 @@ classdef PipelineWidget < handle
                 data(k,:) = {review.nodes(k).nodeId,review.nodes(k).status,review.nodes(k).durationSec};
             end
             obj.RunNodes.Data = data; obj.RunIssues.Data = reshape(review.issues,[],1);
+            obj.Checks.Data = [repmat({'Issue'},numel(review.issues),1) reshape(review.issues,[],1)];
             obj.showRunGraph(obj.RunObjects(obj.Inspect.UserData),review);
         end
-        function showRunGraph(obj,run,review)
+        function status = outcome(obj,run)
+            status = run.status;
+            if ~ismember(status,{'done','failed','canceled','cancelled'}), return; end
+            index = find(strcmp({obj.RunObjects.runId},run.runId),1);
+            if ~isempty(index) && ~isempty(obj.RunReviews{index})
+                status = obj.RunReviews{index}.status;
+            end
+        end
+        function showRunGraph(obj,run,review,selected)
+            if nargin < 4, selected = 0; end
             nodes = struct([]); edges = struct([]);
             if isfield(run.ctx,'pipelineSpec') && isfield(run.ctx.pipelineSpec,'nodes')
                 nodes = run.ctx.pipelineSpec.nodes;
@@ -2201,17 +2283,45 @@ classdef PipelineWidget < handle
             end
             obj.RunGraph.show(nodes,edges,0,included,statuses);
             if ~strcmp(obj.RunPicker.Value,'draft')
-                obj.CompactGraph.show(nodes,edges,0,included,statuses);
+                obj.CompactGraph.OnToggle = [];
+                obj.CompactGraph.show(nodes,edges,selected,included,statuses);
                 status = run.status; if isfield(review,'status'), status = review.status; end
                 obj.RunState.Text = char(string(status));
                 obj.updateViewIdentity();
             end
+        end
+        function selectSavedStep(obj,index)
+            run = obj.selectedRun();
+            nodes = obj.CompactGraph.Model.nodes;
+            if isempty(run) || index < 1 || index > numel(nodes), return; end
+            obj.showRunGraph(run,obj.LastRunReview,index);
+            node = nodes(index);
+            row = find(strcmp(obj.RunNodes.Data(:,1),node.id),1);
+            if ~isempty(row), obj.RunNodes.Selection = [row 1]; end
+            obj.setStatus(char(string(obj.field(node,'name',node.id))));
         end
         function updateViewIdentity(obj)
             if ~isgraphics(obj.ViewName), return; end
             run = obj.selectedRun();
             ready = ~isempty(obj.Template) || ~isempty(run);
             hasProject = ~isempty(obj.Session) && ~isempty(obj.Session.Project);
+            obj.RunOptions.Visible = obj.onOff(isempty(run));
+            obj.RunDetails.Visible = obj.onOff(~isempty(run));
+            obj.BackToDraft.Visible = obj.RunDetails.Visible;
+            width = 0; if ~isempty(run), width = 78; end
+            if obj.ViewName.Parent.ColumnWidth{2} ~= width, obj.ViewName.Parent.ColumnWidth{2} = width; end
+            obj.LaunchButton.Enable = obj.onOff(isempty(run) && ~isempty(obj.Template) && hasProject);
+            if strcmp(obj.Setup.Controls.executionTarget.Value,'local_wsl')
+                obj.LaunchButton.Text = 'WSL Setup...';
+                obj.LaunchButton.Tooltip = 'Open WSL execution in the advanced editor';
+            else
+                obj.LaunchButton.Text = 'Run';
+                obj.LaunchButton.Tooltip = 'Validate, save and start this run';
+            end
+            obj.Validate.Enable = obj.onOff(isempty(run) && ~isempty(obj.Template) && ~obj.Busy);
+            obj.DryRun.Enable = obj.Validate.Enable;
+            define = findall(obj.ChecksTab,'Tag','pipeline-define-rois');
+            define.Enable = obj.onOff(isempty(run) && hasProject);
             obj.SettingsButton.Enable = obj.onOff(ready);
             obj.NewRun.Enable = obj.onOff(ready && hasProject);
             obj.SaveRun.Enable = obj.onOff(~isempty(obj.Template) && hasProject);
@@ -2224,7 +2334,7 @@ classdef PipelineWidget < handle
             else
                 obj.ViewName.Text = [run.runId ' · ' detecdivui.ProjectRuns.pipelineName(run)];
                 obj.ViewName.Tooltip = ['Saved run · ' obj.ViewName.Text ' · ' char(string(obj.Session.Project.io.file))];
-                obj.SettingsButton.Tooltip = 'Configure a new run from this saved configuration';
+                obj.SettingsButton.Tooltip = 'Review the selected saved run';
             end
             if ~isempty(obj.Session) && ~isempty(obj.Session.Project)
                 obj.NewRun.Tooltip = ['New run for ' char(string(obj.Session.Project.io.file))];
@@ -2265,9 +2375,7 @@ classdef PipelineWidget < handle
             obj.RunTemplates(end+1) = struct('project',obj.Session.Project,'run',run,'template',template,'signature',signature);
         end
         function endCheck(obj)
-            obj.Busy = false;
-            obj.Validate.Enable = obj.onOff(~isempty(obj.Template));
-            obj.DryRun.Enable = obj.Validate.Enable;
+            obj.Busy = false; obj.updateViewIdentity();
         end
         function setStatus(obj,message)
             obj.Status.Text = message; obj.Status.Tooltip = message;

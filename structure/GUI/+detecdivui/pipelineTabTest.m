@@ -33,7 +33,7 @@ selectFromLibrary(first); checkFirst();
 assert(strcmp(second.Pipeline.Draft.Settings.runId,'Independent draft'));
 assert(isequaln(template.nodes,original) && isempty(project.processing.pipelineRun));
 assert(isKey(resources,'second'));
-disp('Pipeline browser test passed: tree and graph without nested tabs, single-click selection, retained drafts, detach/redock and two viewers.');
+disp('Pipeline browser test passed: table and graph in a single workspace, single-click selection, retained drafts, detach/redock and two viewers.');
 
     function checkFirst()
         assert(widget.CompactGraph.Axes == axes && widget.Template == template);
@@ -51,29 +51,20 @@ disp('Pipeline browser test passed: tree and graph without nested tabs, single-c
         assert(~any(strcmp({viewer.WorkspaceObjects.kind},'pipeline')));
         viewer.Pipeline.showLibrary();
         figure = viewer.widgetFigure('Pipeline');
-        tree = findall(figure,'Tag','pipeline-library'); assert(isscalar(tree));
+        table = findall(figure,'Tag','pipeline-library'); assert(isscalar(table));
         graph = viewer.Pipeline.CompactGraph.Axes;
         browserPanel = findall(figure,'Tag','pipeline-library-panel');
         graphPanel = findall(figure,'Tag','pipeline-graph-panel');
         assert(isscalar(browserPanel) && isscalar(graphPanel));
-        assert(isequal(findall(browserPanel,'Tag','pipeline-library'),tree));
+        assert(isequal(findall(browserPanel,'Tag','pipeline-library'),table));
         assert(isequal(findall(graphPanel,'Tag',graph.Tag),graph));
         assert(strcmp(browserPanel.Visible,'on') && strcmp(graphPanel.Visible,'on'));
-        assert(isempty(ancestor(tree,'uitab')) && isempty(ancestor(graph,'uitab')));
-        assert(isempty(findall(figure,'Tag','pipeline-template')));
-        assert(isempty(findall(figure,'Tag','pipeline-run-picker')));
-        picker = findall(viewer.Pipeline.SettingsFigure,'Tag','pipeline-run-picker');
-        assert(isscalar(picker));
-        nodes = findall(tree,'Type','uitreenode'); selected = [];
-        for k = 1:numel(nodes)
-            data = nodes(k).UserData;
-            if isstruct(data) && isfield(data,'kind') && strcmp(data.kind,'open') && isequal(data.template,template)
-                selected = nodes(k); break;
-            end
-        end
-        assert(~isempty(selected),'The workspace pipeline was not listed in its browser.');
-        tree.SelectedNodes = selected;
-        detecdivui.Callback.call(tree.SelectionChangedFcn,tree,struct('SelectedNodes',selected));
+        assert(isempty(ancestor(table,'uitab')) && isempty(ancestor(graph,'uitab')));
+        picker = findall(figure,'Tag','pipeline-run-picker'); assert(isscalar(picker));
+        row = find(cellfun(@(item)strcmp(item.kind,'open') && isequal(item.template,template),table.UserData),1);
+        assert(~isempty(row),'The workspace pipeline was not listed in its browser.');
+        table.Selection = row;
+        table.CellSelectionCallback(table,struct('Indices',row));
         assert(viewer.Pipeline.Template == template);
         assert(strcmp(picker.Value,'draft'));
         assert(viewer.Pipeline.CompactGraph.Axes == graph);
