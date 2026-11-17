@@ -72,7 +72,7 @@ classdef PipelineWidget < handle
         LibraryProject = []
         ProjectLibraries = struct('project',{},'templates',{},'active',{})
         OpenDialog = []
-        RunTemplates = struct('project',{},'run',{},'template',{},'signature',{})
+        RunTemplates = struct('project',{},'run',{},'template',{},'signature',{},'editor',{})
         LibraryTab
         LibraryTable
         LibraryRows = {}
@@ -82,6 +82,7 @@ classdef PipelineWidget < handle
         BrowserGrid
         RunOptions
         RunDetails
+        RunEditorTemplate = []
         LaunchButton
         LibraryName
         LibraryPath
@@ -358,6 +359,7 @@ classdef PipelineWidget < handle
             event.graphSignature = detecdivui.IntentPlanner.configurationSignature(struct('nodes',template.nodes, ...
                 'edges',template.edges,'branches',template.branches));
             settings.intentProposal = event;
+            obj.RunPicker.Value = 'draft';
             obj.addTemplate(template); obj.Draft.configure(settings); obj.Setup.load(settings);
             obj.Scope.Value = 'Run selection'; obj.RunPicker.Value = 'draft';
             proposal.applied = true; obj.Proposal = proposal; obj.ProposalTemplate = template;
@@ -458,7 +460,7 @@ classdef PipelineWidget < handle
                 end
             end
             if changedLibrary, obj.refresh(); end
-            obj.Draft.select(project,obj.Template);
+            obj.Draft.select(project,obj.configurationTemplate());
             obj.loadSettings();
             obj.NewRun.Enable = obj.onOff(~isempty(project) && ~isempty(obj.Template));
             obj.SaveRun.Enable = obj.NewRun.Enable;
@@ -468,7 +470,8 @@ classdef PipelineWidget < handle
                 obj.Target.Text = char(string(project.io.file));
                 obj.Target.Tooltip = session.breadcrumb(); obj.Scope.Enable = 'on';
             end
-            if obj.SelectedStep > 0 && ~isempty(obj.Template) && obj.SelectedStep <= numel(obj.Template.nodes)
+            template = obj.configurationTemplate();
+            if obj.SelectedStep > 0 && ~isempty(template) && obj.SelectedStep <= numel(template.nodes)
                 obj.showParams(obj.SelectedStep);
             end
             obj.invalidate(); obj.refreshRuns();
@@ -497,6 +500,7 @@ classdef PipelineWidget < handle
                     template = candidate; break;
                 end
             end
+            obj.RunPicker.Value = 'draft';
             obj.addTemplate(template);
             if ~isequal(obj.Template,template), return; end
             if isempty(fieldnames(obj.Draft.Settings))
@@ -645,6 +649,7 @@ classdef PipelineWidget < handle
                 template.nodes = pipelineApplyRunNodeParams(template.nodes,overrides);
                 names = cellfun(@(p)p.strid,obj.Templates,'UniformOutput',false);
                 template.strid = matlab.lang.makeUniqueStrings([template.strid '_from_' run.runId],names);
+                obj.RunPicker.Value = 'draft';
                 obj.addTemplate(template);
                 settings = detecdivui.RunSetup.fromRun(run); settings = obj.freshPlanSettings(settings);
                 settings.description = ['Based on run ' run.runId];
@@ -758,7 +763,7 @@ classdef PipelineWidget < handle
                     data(k,:) = {char(string(name)),char(string(obj.field(nodes(k),'type',''))),state};
                 end
                 obj.Steps.Data = data;
-                if ~isempty(nodes), obj.showParams(1); end
+                if ~isempty(nodes) && isempty(obj.selectedRun()), obj.showParams(1); end
             end
             obj.invalidate(); obj.refreshRuns();
             obj.refreshLibrary();
@@ -794,7 +799,8 @@ classdef PipelineWidget < handle
         end
         function [ok,report] = check(obj,mode)
             ok = false; report = struct();
-            if obj.Busy || isempty(obj.Template), return; end
+            definition = obj.configurationTemplate();
+            if obj.Busy || isempty(definition), return; end
             obj.Busy = true; finish = onCleanup(@()obj.endCheck());
             activity = obj.Progress.begin('Checking pipeline...'); %#ok<NASGU>
             obj.Validate.Enable = 'off'; obj.DryRun.Enable = 'off';
@@ -803,8 +809,8 @@ classdef PipelineWidget < handle
                 ctx = obj.context();
                 % The shared binding resolver can mutate handle templates.
                 % Validate a value snapshot so Dry Run preserves the live template.
-                template = struct('name',obj.Template.strid,'path',obj.Template.path, ...
-                    'nodes',obj.Template.nodes,'edges',obj.Template.edges,'branches',obj.Template.branches);
+                template = struct('name',definition.strid,'path',definition.path, ...
+                    'nodes',definition.nodes,'edges',definition.edges,'branches',definition.branches);
                 if strcmp(mode,'dry')
                     [ok,report] = runPipelineDry(template,ctx,struct('allowGui',false));
                 else
@@ -838,7 +844,8 @@ classdef PipelineWidget < handle
             ctx.run = struct('nodeParams',obj.Draft.Overrides);
             included = obj.includedSteps();
             assert(any(included),'detecdivui:RunSteps','Select at least one enabled step.');
-            selectedIds = {obj.Template.nodes(included).id};
+            template = obj.configurationTemplate();
+            selectedIds = {template.nodes(included).id};
             ctx.run.selectedNodes = selectedIds;
             if isempty(obj.Session) || isempty(obj.Session.Project), return; end
             session = obj.Session; project = session.Project;
@@ -899,8 +906,8 @@ classdef PipelineWidget < handle
                 'rawDataPath',settings.rawDataPath,'projectPath',ctx.run.projectPath);
             ctx.rawDataPath = settings.rawDataPath;
             ctx.dataLoader = struct('path',settings.rawDataPath,'useExistingProjectSources',ctx.run.useExistingProjectSources);
-            for k = 1:numel(obj.Template.nodes)
-                node = obj.Template.nodes(k);
+            for k = 1:numel(template.nodes)
+                node = template.nodes(k);
                 if ~strcmpi(node.type,'dataLoader'), continue; end
                 index = find(strcmp({ctx.run.nodeParams.id},node.id),1);
                 if isempty(index)
@@ -928,24 +935,33 @@ classdef PipelineWidget < handle
             end
             if isfield(obj.Draft.Settings,'intentProposal')
                 ctx.workflowIntent = obj.Draft.Settings.intentProposal;
-                effective = struct('nodes',obj.Draft.effectiveNodes(),'edges',obj.Template.edges,'branches',obj.Template.branches);
+                effective = struct('nodes',obj.Draft.effectiveNodes(),'edges',template.edges,'branches',template.branches);
                 ctx.workflowIntent.modifiedAfterProposal = ~isfield(ctx.workflowIntent,'graphSignature') || ...
                     ~strcmp(ctx.workflowIntent.graphSignature,detecdivui.IntentPlanner.configurationSignature(effective));
             end
         end
         function run = draftRun(obj)
-            assert(~isempty(obj.Template),'detecdivui:Pipeline','Select a pipeline.');
-            run = pipelineRun(); run.runId = obj.nextRunId();
-            run.templateId = obj.Template.strid; run.templatePath = obj.Template.path;
-            run.pipelineRef = struct('id',obj.Template.strid,'path',obj.Template.path,'version',obj.Template.version);
+            template = obj.configurationTemplate();
+            assert(~isempty(template) && obj.canConfigureRun(),'detecdivui:Pipeline','Select an editable run or pipeline.');
+            settings = obj.Setup.values();
+            run = pipelineRun(); run.runId = strtrim(settings.runId);
+            run.templateId = template.strid; run.templatePath = template.path;
+            run.pipelineRef = struct('id',template.strid,'path',template.path,'version',template.version);
             ctx = obj.context();
             ctx = rmfield(ctx,intersect(fieldnames(ctx),{'shallow','shallowObj','images','fovList','roiList','rois'}));
-            run.ctx = ctx;
-            run.ctx.pipelineSpec = struct('name',obj.Template.strid,'path',obj.Template.path, ...
-                'nodes',obj.Template.nodes,'edges',obj.Template.edges,'branches',obj.Template.branches, ...
-                'version',obj.Template.version,'runProfiles',obj.Template.runProfiles);
-            settings = obj.Setup.values(); run.description = settings.description;
-            if ~isempty(strtrim(settings.runId)), run.runId = strtrim(settings.runId); end
+            ctx.pipelineSpec = struct('name',template.strid,'path',template.path, ...
+                'nodes',template.nodes,'edges',template.edges,'branches',template.branches, ...
+                'version',template.version,'runProfiles',template.runProfiles);
+            saved = obj.selectedRun();
+            if ~isempty(saved)
+                run.runId = saved.runId;
+                run.templateId = saved.templateId; run.templatePath = saved.templatePath;
+                run.pipelineRef = saved.pipelineRef;
+                ctx.pipelineSpec = saved.ctx.pipelineSpec;
+            elseif isempty(run.runId)
+                run.runId = obj.nextRunId();
+            end
+            run.ctx = ctx; run.description = settings.description;
             if ~isempty(obj.Session) && ~isempty(obj.Session.Project)
                 project = obj.Session.Project; run.projectName = project.io.file;
                 if ~isempty(project.io.path), run.projectPath = fullfile(project.io.path,project.io.file); end
@@ -968,6 +984,9 @@ classdef PipelineWidget < handle
         end
         function rebindProject(obj,oldProject,newProject)
             obj.Draft.rebindProject(oldProject,newProject);
+            if ~isempty(obj.RunEditorTemplate) && isequal(obj.RunsProject,oldProject)
+                obj.RunsProject = newProject;
+            end
             if isequal(obj.LibraryProject,oldProject), obj.LibraryProject = newProject; end
             for k = 1:numel(obj.ProjectLibraries)
                 if isequal(obj.ProjectLibraries(k).project,oldProject)
@@ -985,7 +1004,7 @@ classdef PipelineWidget < handle
             if isempty(obj.Template) || isempty(obj.Session) || isempty(obj.Session.Project), return; end
             % Starting over is explicit; it never creates a folder or starts work.
             obj.Draft.newRun(); obj.Setup.load(struct());
-            settings = obj.Setup.values();
+            settings = obj.Setup.values(); settings.suggestedRunId = obj.nextRunId();
             if obj.Session.Position > 0, settings.fovs = num2str(obj.Session.Position); end
             if obj.Session.Zone > 0, settings.rois = num2str(obj.Session.Zone); end
             obj.Draft.configure(settings); obj.loadSettings();
@@ -1002,47 +1021,46 @@ classdef PipelineWidget < handle
                 detecdiv_local_run_lock('assert',project);
                 assert(~isempty(project.io.path) && isfolder(fullfile(project.io.path,project.io.file)), ...
                     'detecdivui:ProjectPath','Save the project before saving a run.');
-                settings = obj.Setup.values(); id = strtrim(settings.runId);
+                settings = obj.Setup.values(); scope = obj.Scope.Value; id = draft.runId;
                 assert(isempty(id) || (~isempty(regexp(id,'^[A-Za-z0-9][A-Za-z0-9_.-]*$','once')) && ~ismember(id,{'.','..'})), ...
                     'detecdivui:RunId','Use letters, numbers, dots, underscores or hyphens for the run ID.');
-                existing = project.processing.pipelineRun; names = {};
-                if ~isempty(existing), names = {existing.runId}; end
-                update = [];
-                if ~isempty(id) && any(strcmp(names,id))
-                    update = existing(find(strcmp(names,id),1));
-                    assert(strcmp(update.status,'new'),'detecdivui:RunExists', ...
-                        'This run has execution history. Choose New Run to create a new configuration.');
-                elseif ~isempty(id)
-                    assert(~any(strcmp(names,id)) && ~isfolder(fullfile(project.io.path,project.io.file,'pipeline',id)), ...
-                        'detecdivui:RunExists','Run ID already exists. Choose a new ID.');
-                else
-                    base = matlab.lang.makeValidName(char(string(obj.Template.strid))); n = 1;
-                    id = sprintf('%s_%d',base,n);
-                    while any(strcmp(names,id)) || isfolder(fullfile(project.io.path,project.io.file,'pipeline',id))
-                        n = n+1; id = sprintf('%s_%d',base,n);
-                    end
-                end
+                update = obj.selectedRun();
+                existing = detecdivui.ProjectRuns.cached(project);
                 if isempty(update)
-                    run = pipelineRunNew(project,obj.Template.strid,obj.Template.path,'runId',id, ...
-                    'ctx',draft.ctx,'description',draft.description,'pipelineRef',draft.pipelineRef, ...
-                    'targetRef',draft.targetRef,'notifyWorkspace',false);
+                    assert(~any(strcmp({existing.runId},id)) && ...
+                        ~isfolder(fullfile(project.io.path,project.io.file,'pipeline',id)), ...
+                        'detecdivui:RunExists','Run ID already exists. Choose a new ID.');
+                    run = pipelineRunNew(project,draft.templateId,draft.templatePath,'runId',id, ...
+                        'ctx',draft.ctx,'description',draft.description,'pipelineRef',draft.pipelineRef, ...
+                        'targetRef',draft.targetRef,'notifyWorkspace',false);
                 else
+                    assert(any(arrayfun(@(item)isequal(item,update),existing)) && strcmp(update.status,'new'),'detecdivui:RunExists', ...
+                        'This run can no longer be edited. Choose New Run to create a new configuration.');
                     run = update; run.ctx = draft.ctx; run.description = draft.description;
-                    run.pipelineRef = draft.pipelineRef; run.targetRef = draft.targetRef;
+                    run.targetRef = draft.targetRef;
                 end
                 pipelineRunSave(run,struct('sidecars',false,'verbose',false));
                 shallowSave(project,'shallowObj');
+                settings = obj.overlay(obj.Draft.Settings,settings);
+                if isempty(update), obj.Draft.newRun(); end
+                obj.refreshRuns();
+                if ~strcmp(obj.RunPicker.Value,run.runId)
+                    obj.RunPicker.Value = run.runId; obj.selectCompactRun();
+                end
                 settings.runId = run.runId;
-                if isfield(obj.Draft.Settings,'selectedNodes'), settings.selectedNodes = obj.Draft.Settings.selectedNodes; end
-                obj.Draft.configure(settings); obj.Setup.load(settings);
-                obj.refreshRuns(); obj.setStatus(['Run saved: ' run.runId]);
-                obj.RunPicker.Value = run.runId; obj.selectCompactRun();
+                persisted = detecdivui.RunSetup.fromRun(run); settings.extraContext = persisted.extraContext;
+                if ~strcmp(scope,'Run selection')
+                    settings.fovs = persisted.fovs; settings.rois = persisted.rois;
+                end
+                if isfield(settings,'suggestedRunId'), settings = rmfield(settings,'suggestedRunId'); end
+                obj.Draft.configure(settings); obj.loadSettings();
+                obj.setStatus(['Run saved: ' run.runId]);
             catch err
                 run = []; obj.setStatus(err.message);
             end
         end
         function launchRun(obj)
-            if obj.Busy || ~isempty(obj.selectedRun()), return; end
+            if obj.Busy || ~obj.canConfigureRun(), return; end
             [ok,~] = obj.check('validate');
             if ~ok, return; end
             settings = obj.Setup.values();
@@ -1069,6 +1087,9 @@ classdef PipelineWidget < handle
                     if strcmp(run.status,'new'), run.status = 'queued'; end
                     monitor.queued(entry);
                 end
+                tab = obj.Tabs.SelectedTab;
+                obj.selectCompactRun();
+                obj.Tabs.SelectedTab = tab;
                 obj.updateHistory();
                 obj.setStatus(['Submitted ' run.runId]);
             catch err
@@ -1096,7 +1117,7 @@ classdef PipelineWidget < handle
             end
         end
         function defineROIs(obj)
-            if isempty(obj.OnDefineROIs) || isempty(obj.Template) || obj.SelectedStep < 1, return; end
+            if ~isempty(obj.selectedRun()) || isempty(obj.OnDefineROIs) || isempty(obj.Template) || obj.SelectedStep < 1, return; end
             if isempty(obj.Session) || isempty(obj.Session.Project) || obj.Session.Position == 0
                 obj.setStatus('Select a project FOV in the viewer before defining ROIs.'); return;
             end
@@ -1148,7 +1169,7 @@ classdef PipelineWidget < handle
         end
         function review = reviewRun(obj)
             review = struct(); index = obj.Inspect.UserData;
-            if isempty(index), return; end
+            if isempty(index) || ~isempty(obj.RunEditorTemplate), return; end
             activity = obj.Progress.begin('Reading run review...'); %#ok<NASGU>
             obj.LastRunReview = struct(); obj.RunNodes.Data = cell(0,3); obj.RunIssues.Data = cell(0,1);
             obj.RunReviews{index} = [];
@@ -1559,7 +1580,14 @@ classdef PipelineWidget < handle
                     strcmp(obj.RunPicker.Value,'draft') || isempty(obj.RunObjects), return; end
             index = find(strcmp({obj.RunObjects.runId},obj.RunPicker.Value),1);
             if isempty(index) || ~isvalid(obj.RunObjects(index)), return; end
-            run = obj.RunObjects(index); obj.RunState.Text = char(string(run.status));
+            run = obj.RunObjects(index);
+            if isempty(obj.RunEditorTemplate)
+                obj.RunState.Text = char(string(run.status));
+            elseif ~strcmp(run.status,'new')
+                tab = obj.Tabs.SelectedTab;
+                obj.selectCompactRun();
+                obj.Tabs.SelectedTab = tab;
+            end
             if isfield(run.progress,'message') && ~isempty(run.progress.message)
                 obj.RunState.Tooltip = char(string(run.progress.message));
             end
@@ -1571,25 +1599,18 @@ classdef PipelineWidget < handle
         end
         function ok = loadSelectedRun(obj)
             ok = true;
-            if strcmp(obj.RunPicker.Value,'draft'), return; end
-            index = find(strcmp({obj.RunObjects.runId},obj.RunPicker.Value),1);
-            if isempty(index), return; end
-            run = obj.RunObjects(index);
+            run = obj.selectedRun();
+            if isempty(run), return; end
             try
                 template = obj.templateForRun(run);
+                obj.RunPicker.Value = 'draft';
+                obj.addTemplate(template); obj.selectDraft();
             catch err
-                ok = false; obj.setStatus(err.message); return;
+                ok = false; obj.setStatus(err.message);
             end
-            if isempty(obj.Template) || ~isequal(obj.Template,template), obj.addTemplate(template); end
-            ctx = run.ctx; settings = detecdivui.RunSetup.fromRun(run); settings.runId = run.runId;
-            if ~isfield(ctx,'run'), ctx.run = struct(); end
-            if ~isfield(ctx.run,'nodeParams'), ctx.run.nodeParams = struct('id',{},'params',{}); end
-            settings.extraContext = ctx;
-            obj.Draft.import(settings,ctx.run.nodeParams);
-            obj.refresh(); obj.selectDraft();
         end
         function openStep(obj,index)
-            if strcmp(obj.RunPicker.Value,'draft')
+            if obj.canConfigureRun()
                 obj.openSettings('Steps'); obj.showParams(index);
             else
                 obj.openSettings('Run');
@@ -1599,6 +1620,9 @@ classdef PipelineWidget < handle
         function selectCompactRun(obj)
             if ~obj.ApplyingProposal && ~isempty(obj.Proposal), obj.cancelProposal(); end
             if strcmp(obj.RunPicker.Value,'draft')
+                if ~isempty(obj.RunEditorTemplate), obj.clearModuleSelection(); end
+                obj.RunEditorTemplate = [];
+                obj.Draft.select(obj.RunsProject,obj.Template); obj.loadSettings();
                 obj.Inspect.UserData = []; obj.Inspect.Enable = 'off'; obj.MoreRun.Enable = 'off';
                 obj.UseRunPipeline.Enable = 'off';
                 if ~isempty(fieldnames(obj.LastRunReview)), obj.Checks.Data = cell(0,2); end
@@ -1639,8 +1663,9 @@ classdef PipelineWidget < handle
             obj.BindingTable.Data = bindings; obj.BindingTable.UserData = obj.BindingRows;
             obj.SelectedBinding = 0; obj.BindingChoice.Enable = 'off'; obj.BindingScope.Enable = 'off';
             obj.BindingApply.Enable = 'off'; obj.BindingReset.Enable = 'off';
-            definition = obj.Template.nodes(index);
-            [~,definitionKeys] = detecdivui.PipelineBindings.describe(definition,obj.Template.nodes);
+            template = obj.configurationTemplate();
+            definition = template.nodes(index);
+            [~,definitionKeys] = detecdivui.PipelineBindings.describe(definition,template.nodes);
             obj.showStaticParameters(definition,definitionKeys);
             obj.updateGraph();
         end
@@ -1657,16 +1682,15 @@ classdef PipelineWidget < handle
             end
         end
         function settingsChanged(obj)
-            settings = obj.Setup.values();
-            if isfield(obj.Draft.Settings,'intentProposal'), settings.intentProposal = obj.Draft.Settings.intentProposal; end
-            if isfield(obj.Draft.Settings,'extraContext'), settings.extraContext = obj.Draft.Settings.extraContext; end
-            if isfield(obj.Draft.Settings,'selectedNodes'), settings.selectedNodes = obj.Draft.Settings.selectedNodes; end
+            if ~obj.canConfigureRun(), return; end
+            settings = obj.overlay(obj.Draft.Settings,obj.Setup.values());
             obj.Draft.configure(settings); obj.Scope.Value = 'Run selection'; obj.invalidate(); obj.updateGraph();
         end
         function included = includedSteps(obj)
             included = false(1,0);
-            if isempty(obj.Template), return; end
-            nodes = obj.Template.nodes; included = true(1,numel(nodes));
+            template = obj.configurationTemplate();
+            if isempty(template), return; end
+            nodes = template.nodes; included = true(1,numel(nodes));
             if isfield(nodes,'enabled'), included = logical([nodes.enabled]); end
             if isfield(obj.Draft.Settings,'selectedNodes')
                 included = included & ismember(string({nodes.id}),string(obj.Draft.Settings.selectedNodes));
@@ -1675,28 +1699,30 @@ classdef PipelineWidget < handle
         function updateGraph(obj)
             obj.updateViewIdentity();
             obj.CompactGraph.EditableModules = isempty(obj.selectedRun()) && isempty(obj.Proposal);
-            if isempty(obj.Template)
-                obj.Graph.show(struct([]),struct([]),0); obj.CompactGraph.show(struct([]),struct([]),0);
-                run = obj.selectedRun(); if ~isempty(run), obj.showRunGraph(run,obj.LastRunReview); end
-                obj.renderProposal(); return;
-            end
-            obj.Graph.show(obj.Template.nodes,obj.Template.edges,obj.SelectedStep,obj.includedSteps());
-            if strcmp(obj.RunPicker.Value,'draft')
+            template = obj.configurationTemplate(); run = obj.selectedRun();
+            if isempty(template)
+                obj.Graph.show(struct([]),struct([]),0);
+                if isempty(run), obj.CompactGraph.show(struct([]),struct([]),0); end
+            elseif obj.canConfigureRun()
+                included = obj.includedSteps();
+                obj.Graph.show(template.nodes,template.edges,obj.SelectedStep,included);
                 obj.CompactGraph.OnToggle = detecdivui.Callback(obj,'widgetEvent','toggle');
-                obj.CompactGraph.show(obj.Template.nodes,obj.Template.edges,obj.SelectedStep,obj.includedSteps());
-                obj.RunState.Text = sprintf('Draft · %d / %d steps',nnz(obj.includedSteps()),numel(obj.Template.nodes));
-            end
-            included = obj.includedSteps();
-            for k = 1:numel(included)
-                state = 'Excluded'; if included(k), state = 'Included'; end
-                obj.Steps.Data{k,3} = state;
+                obj.CompactGraph.show(template.nodes,template.edges,obj.SelectedStep,included);
+                state = 'Draft'; if ~isempty(run), state = 'New'; end
+                obj.RunState.Text = sprintf('%s · %d / %d steps',state,nnz(included),numel(template.nodes));
+                if isempty(run)
+                    for k = 1:numel(included)
+                        label = 'Excluded'; if included(k), label = 'Included'; end
+                        obj.Steps.Data{k,3} = label;
+                    end
+                end
             end
             obj.renderProposal();
         end
         function toggleStep(obj,index)
-            if isempty(obj.Template) || index > numel(obj.Template.nodes), return; end
-            if ~isempty(obj.selectedRun()), return; end
-            node = obj.Template.nodes(index);
+            template = obj.configurationTemplate();
+            if isempty(template) || ~obj.canConfigureRun() || index < 1 || index > numel(template.nodes), return; end
+            node = template.nodes(index);
             if isfield(node,'enabled') && ~node.enabled, obj.setStatus('This module is disabled in the pipeline definition'); return; end
             included = obj.includedSteps(); included(index) = ~included(index);
             settings = obj.Setup.values();
@@ -1706,7 +1732,8 @@ classdef PipelineWidget < handle
             elseif strcmp(obj.Scope.Value,'Current ROI')
                 settings.fovs = num2str(obj.Session.Position); settings.rois = num2str(obj.Session.Zone);
             end
-            settings.selectedNodes = {obj.Template.nodes(included).id};
+            settings = obj.overlay(obj.Draft.Settings,settings);
+            settings.selectedNodes = {template.nodes(included).id};
             obj.Draft.configure(settings); obj.invalidate(); obj.updateGraph();
             obj.setStatus(sprintf('%d steps selected',nnz(included)));
         end
@@ -1737,10 +1764,17 @@ classdef PipelineWidget < handle
                 ((isnumeric(row.value) || islogical(row.value)) && isscalar(row.value) && ...
                 (~isinteger(row.value) || abs(double(row.value)) <= flintmax));
             obj.BindingChoice.Enable = obj.onOff(editable); obj.BindingChoice.Tooltip = sprintf('%s · %s · %s',row.param,row.type,row.scope);
-            obj.BindingScope.Items = {'Pipeline'};
-            if strcmp(row.scope,'run'), obj.BindingScope.Items = {'Pipeline','This Run'}; end
-            obj.BindingScope.Value = 'Pipeline'; obj.BindingScope.Enable = 'on';
-            node = obj.Template.nodes(obj.SelectedStep);
+            template = obj.configurationTemplate(); node = template.nodes(obj.SelectedStep);
+            if ~isempty(obj.RunEditorTemplate)
+                obj.BindingScope.Items = {'This Run'}; obj.BindingScope.Value = 'This Run';
+                obj.BindingScope.Enable = 'off';
+                editable = editable && strcmp(row.scope,'run');
+                obj.BindingChoice.Enable = obj.onOff(editable);
+            else
+                obj.BindingScope.Items = {'Pipeline'};
+                if strcmp(row.scope,'run'), obj.BindingScope.Items = {'Pipeline','This Run'}; end
+                obj.BindingScope.Value = 'Pipeline'; obj.BindingScope.Enable = 'on';
+            end
             if obj.Draft.has(node.id,row.param), obj.BindingScope.Value = 'This Run'; end
             obj.BindingApply.Enable = obj.onOff(editable); obj.BindingReset.Enable = obj.onOff(obj.Draft.has(node.id,row.param));
             obj.ParameterViews.SelectedTab = obj.BindingsTab;
@@ -1749,8 +1783,9 @@ classdef PipelineWidget < handle
         function applyBinding(obj)
             if obj.SelectedBinding < 1 || obj.SelectedBinding > numel(obj.BindingRows), return; end
             try
-                row = obj.BindingRows(obj.SelectedBinding); node = obj.Template.nodes(obj.SelectedStep);
-                assert(strcmp(obj.RunPicker.Value,'draft'),'detecdivui:BindingRun','Open Settings for the selected run before editing bindings');
+                assert(obj.canConfigureRun(),'detecdivui:BindingRun','This run can no longer be edited.');
+                row = obj.BindingRows(obj.SelectedBinding);
+                template = obj.configurationTemplate(); node = template.nodes(obj.SelectedStep);
                 assert(strcmp(obj.BindingApply.Enable,'on'),'detecdivui:BindingType','Use Edit Module for this structured binding');
                 unchanged = strcmp(obj.BindingChoice.Value,row.text);
                 hasOverride = obj.Draft.has(node.id,row.param);
@@ -1788,8 +1823,8 @@ classdef PipelineWidget < handle
         end
         function resetBinding(obj)
             if obj.SelectedBinding < 1 || obj.SelectedBinding > numel(obj.BindingRows), return; end
-            if ~strcmp(obj.RunPicker.Value,'draft'), obj.setStatus('Open Settings for this run before editing bindings'); return; end
-            node = obj.Template.nodes(obj.SelectedStep); row = obj.BindingRows(obj.SelectedBinding);
+            if ~obj.canConfigureRun(), return; end
+            template = obj.configurationTemplate(); node = template.nodes(obj.SelectedStep); row = obj.BindingRows(obj.SelectedBinding);
             obj.Draft.reset(node.id,row.param); obj.invalidate(); obj.showParams(obj.SelectedStep);
         end
         function clearStaticParameters(obj)
@@ -1823,6 +1858,7 @@ classdef PipelineWidget < handle
             end
             obj.StaticParams.Data = data;
             obj.StaticParams.UserData = keys;
+            if ~isempty(obj.RunEditorTemplate), return; end
             obj.StaticParams.ColumnEditable = [false true];
             token = obj.parameterToken(node.id);
             obj.StaticParams.CellEditCallback = @(table,event)obj.editStaticParameter(table,event,token,node.id,keys);
@@ -2001,29 +2037,58 @@ classdef PipelineWidget < handle
                     obj.RunPicker.Value = selected; obj.selectCompactRun();
                 end
             end
+            if strcmp(obj.RunPicker.Value,'draft') && ~isempty(obj.RunEditorTemplate)
+                obj.selectCompactRun();
+            end
             obj.updateViewIdentity();
+        end
+        function clearModuleSelection(obj)
+            obj.SelectedStep = 0;
+            obj.ModuleLabel.Text = 'Select a module'; obj.ModuleLabel.Tooltip = '';
+            obj.clearStaticParameters();
+            obj.BindingTable.Data = cell(0,4); obj.BindingTable.UserData = struct([]);
+            obj.BindingRows = struct([]); obj.SelectedBinding = 0;
+            obj.BindingApply.Enable = 'off'; obj.BindingReset.Enable = 'off';
+            obj.BindingChoice.Enable = 'off'; obj.BindingScope.Enable = 'off';
         end
         function selectRun(obj,event)
             if isempty(event.Indices), return; end
-            obj.SelectedBinding = 0; obj.BindingApply.Enable = 'off'; obj.BindingReset.Enable = 'off';
-            obj.BindingChoice.Enable = 'off'; obj.BindingScope.Enable = 'off';
+            obj.clearModuleSelection();
             obj.Inspect.UserData = event.Indices(1,1); obj.Inspect.Enable = 'on';
             obj.UseRunPipeline.Enable = 'on';
             obj.RunPicker.Value = obj.RunObjects(obj.Inspect.UserData).runId;
-            obj.ModuleLabel.Text = 'Select a pipeline to edit a module';
-            obj.ModuleLabel.Tooltip = '';
-            obj.clearStaticParameters();
-            obj.BindingTable.Data = cell(0,4); obj.BindingRows = struct([]);
-            obj.SelectedStep = 0;
-            obj.updateViewIdentity(); obj.refreshLibrary();
             obj.Tabs.SelectedTab = obj.RunTab;
             obj.Checks.Data = cell(0,2);
+            run = obj.RunObjects(obj.Inspect.UserData);
+            obj.RunEditorTemplate = [];
+            if strcmp(run.status,'new') && isfield(run.ctx,'pipelineSpec') && isstruct(run.ctx.pipelineSpec) && ...
+                    isscalar(run.ctx.pipelineSpec) && isfield(run.ctx.pipelineSpec,'nodes')
+                try
+                    obj.RunEditorTemplate = obj.templateForRun(run,true);
+                catch err
+                    obj.setStatus(err.message);
+                end
+            end
+            if ~isempty(obj.RunEditorTemplate)
+                obj.Draft.select(obj.RunsProject,obj.RunEditorTemplate);
+                if isempty(fieldnames(obj.Draft.Settings))
+                    settings = detecdivui.RunSetup.fromRun(run); settings.runId = run.runId;
+                    execution = obj.field(run.ctx,'run',struct());
+                    obj.Draft.import(settings,obj.field(execution,'nodeParams',struct('id',{},'params',{})));
+                end
+                obj.LastRunReview = struct();
+                obj.loadSettings();
+                obj.showRunGraph(run,struct());
+                obj.updateGraph(); obj.refreshLibrary();
+                return;
+            end
+            obj.Draft.select(obj.RunsProject,obj.Template); obj.loadSettings();
+            obj.updateViewIdentity(); obj.refreshLibrary();
             if ~isempty(obj.RunReviews{obj.Inspect.UserData})
                 obj.MoreRun.Enable = 'on'; obj.showRunReview(obj.RunReviews{obj.Inspect.UserData}); return;
             end
             obj.MoreRun.Enable = 'on'; obj.LastRunReview = struct();
             obj.RunNodes.Data = cell(0,3); obj.RunIssues.Data = cell(0,1);
-            run = obj.RunObjects(obj.Inspect.UserData);
             obj.RunPicker.Tooltip = [run.runId ' · ' detecdivui.ProjectRuns.pipelineName(run)];
             obj.RunState.Text = run.status;
             obj.showRunGraph(run,struct());
@@ -2075,7 +2140,7 @@ classdef PipelineWidget < handle
                 end
             end
             obj.RunGraph.show(nodes,edges,0,included,statuses);
-            if ~strcmp(obj.RunPicker.Value,'draft')
+            if ~obj.canConfigureRun()
                 obj.CompactGraph.OnToggle = [];
                 obj.CompactGraph.EditableModules = false;
                 obj.CompactGraph.show(nodes,edges,selected,included,statuses);
@@ -2099,30 +2164,46 @@ classdef PipelineWidget < handle
             run = obj.selectedRun();
             ready = ~isempty(obj.Template) || ~isempty(run);
             hasProject = ~isempty(obj.Session) && ~isempty(obj.Session.Project);
-            obj.RunOptions.Visible = obj.onOff(isempty(run));
-            obj.RunDetails.Visible = obj.onOff(~isempty(run));
-            obj.BackToDraft.Visible = obj.RunDetails.Visible;
+            editable = obj.canConfigureRun();
+            hasDefinition = ~isempty(obj.configurationTemplate());
+            canSave = editable && hasDefinition && hasProject;
+            obj.RunOptions.Visible = obj.onOff(editable);
+            obj.RunDetails.Visible = obj.onOff(~editable);
+            obj.BackToDraft.Visible = obj.onOff(~isempty(run));
+            obj.Setup.Controls.runId.Editable = obj.onOff(isempty(run));
+            obj.Save.Enable = obj.onOff(isempty(run) && ~isempty(obj.Template));
             width = 0; if ~isempty(run), width = 78; end
             if obj.ViewName.Parent.ColumnWidth{2} ~= width, obj.ViewName.Parent.ColumnWidth{2} = width; end
-            obj.LaunchButton.Enable = obj.onOff(isempty(run) && ~isempty(obj.Template) && hasProject);
+            obj.LaunchButton.Enable = obj.onOff(canSave && ~obj.Busy);
             obj.LaunchButton.Tooltip = 'Validate, save and start this run';
-            obj.Validate.Enable = obj.onOff(isempty(run) && ~isempty(obj.Template) && ~obj.Busy);
+            obj.Validate.Enable = obj.onOff(editable && hasDefinition && ~obj.Busy);
             obj.DryRun.Enable = obj.Validate.Enable;
             define = findall(obj.ChecksTab,'Tag','pipeline-define-rois');
             define.Enable = obj.onOff(isempty(run) && hasProject);
             obj.SettingsButton.Enable = obj.onOff(ready);
             obj.NewRun.Enable = obj.onOff(ready && hasProject);
-            obj.SaveRun.Enable = obj.onOff(~isempty(obj.Template) && hasProject);
+            obj.SaveRun.Enable = obj.onOff(canSave);
             menu = findall(obj.ViewName.ContextMenu,'Tag','pipeline-use-run-menu');
             menu.Enable = obj.onOff(~isempty(run));
             if isempty(run)
                 name = 'Pipeline'; if ~isempty(obj.Template), name = char(string(obj.Template.strid)); end
+                id = strtrim(obj.Setup.Controls.runId.Value);
+                suggested = obj.field(obj.Draft.Settings,'suggestedRunId','');
+                if isempty(id), id = suggested; end
+                if ~isempty(obj.Template) && ~isempty(id), name = [name ' - ' id]; end
                 obj.ViewName.Text = name; obj.ViewName.Tooltip = name;
+                obj.Setup.Controls.runId.Placeholder = 'Automatic';
+                if ~isempty(suggested), obj.Setup.Controls.runId.Placeholder = suggested; end
                 obj.SettingsButton.Tooltip = 'Edit the selected pipeline draft and run settings';
             else
-                obj.ViewName.Text = [run.runId ' · ' detecdivui.ProjectRuns.pipelineName(run)];
-                obj.ViewName.Tooltip = ['Saved run · ' obj.ViewName.Text ' · ' char(string(obj.Session.Project.io.file))];
+                name = detecdivui.ProjectRuns.pipelineName(run);
+                obj.ViewName.Text = [run.runId ' · ' name];
                 obj.SettingsButton.Tooltip = 'Review the selected saved run';
+                if editable
+                    obj.ViewName.Text = [name ' - ' run.runId];
+                    obj.SettingsButton.Tooltip = 'Edit the selected saved run';
+                end
+                obj.ViewName.Tooltip = ['Saved run · ' obj.ViewName.Text ' · ' char(string(obj.Session.Project.io.file))];
             end
             if ~isempty(obj.Session) && ~isempty(obj.Session.Project)
                 obj.NewRun.Tooltip = ['New run for ' char(string(obj.Session.Project.io.file))];
@@ -2149,18 +2230,28 @@ classdef PipelineWidget < handle
             index = find(strcmp({obj.RunObjects.runId},obj.RunPicker.Value),1);
             if ~isempty(index) && isvalid(obj.RunObjects(index)), run = obj.RunObjects(index); end
         end
-        function template = templateForRun(obj,run)
+        function allowed = canConfigureRun(obj)
+            run = obj.selectedRun();
+            allowed = isempty(run) || (~isempty(obj.RunEditorTemplate) && strcmp(run.status,'new'));
+        end
+        function template = configurationTemplate(obj)
+            template = obj.Template;
+            if ~isempty(obj.RunEditorTemplate) && ~isempty(obj.selectedRun()), template = obj.RunEditorTemplate; end
+        end
+        function template = templateForRun(obj,run,editor)
+            if nargin < 3, editor = false; end
             signature = '';
             if isfield(run.ctx,'pipelineSpec'), signature = jsonencode(run.ctx.pipelineSpec); end
             for k = 1:numel(obj.RunTemplates)
                 record = obj.RunTemplates(k);
                 if isequal(record.project,obj.Session.Project) && isequal(record.run,run) && ...
-                        isvalid(record.template) && strcmp(record.signature,signature)
+                        record.editor == editor && isvalid(record.template) && strcmp(record.signature,signature)
                     template = record.template; return;
                 end
             end
             template = detecdivui.ProjectRuns.snapshot(run);
-            obj.RunTemplates(end+1) = struct('project',obj.Session.Project,'run',run,'template',template,'signature',signature);
+            obj.RunTemplates(end+1) = struct('project',obj.Session.Project,'run',run, ...
+                'template',template,'signature',signature,'editor',editor);
         end
         function endCheck(obj)
             obj.Busy = false; obj.updateViewIdentity();

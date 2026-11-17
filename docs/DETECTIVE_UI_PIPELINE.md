@@ -31,7 +31,7 @@ Process exposes Define ROIs, Segment Cells, Track Cells, Measure Signals, Analyz
 
 ## Run Settings
 
-Run has the shared RunSetup controls for run ID, source, FOV/ROI/frames, resume policy, output policy, execution device, destination, and description. New Run starts a draft. Save Run records the configuration; Run validates and submits it through the shared local MATLAB or Hub launcher. Local WSL uses the local MATLAB launcher and sets the Python backend to WSL. Checks shows validation and dry-run messages, or the saved run's reported issues.
+Run has the shared RunSetup controls for run ID, source, FOV/ROI/frames, resume policy, output policy, execution device, destination, and description. New Run starts a draft and shows the pipeline and run IDs above the graph. Save Run records the configuration and keeps the Run form and module checkboxes available while the run has status new. Run validates and submits it through the shared local MATLAB or Hub launcher. Local WSL uses the local MATLAB launcher and sets the Python backend to WSL. Checks shows validation and dry-run messages, or the saved run's reported issues.
 
 Monitor opens on submission and shows the console, latest progress message and final status. Local output arrives from the MATLAB worker. Hub runs use background status polling and follow the shared run log when available. The run selector keeps the consoles of runs launched from this viewer separate.
 
