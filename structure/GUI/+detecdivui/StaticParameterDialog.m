@@ -65,7 +65,7 @@ classdef StaticParameterDialog < handle
                             kind = 'readonly';
                             control = uieditfield(grid,'text','Editable','off', ...
                                 'Value',detecdivui.PipelineBindings.valueText(base), ...
-                                'Tooltip','Edit this value in Pipeline Designer');
+                                    'Tooltip','This structured value is read-only in this dialog');
                         end
                 end
                 control.Layout.Row = k; control.Layout.Column = 2;
@@ -76,12 +76,16 @@ classdef StaticParameterDialog < handle
             end
             buttons = uigridlayout(root,[1 3]); buttons.Padding = [0 0 0 0];
             buttons.ColumnWidth = {'1x',90,90};
-            advanced = uibutton(buttons,'Text','Edit Module...','Tag','pipeline-static-advanced', ...
-                'Tooltip','Open module-specific and structured parameters in Pipeline Designer', ...
-                'ButtonPushedFcn',@(~,~)obj.advanced());
-            if isempty(onAdvanced), advanced.Enable = 'off'; end
-            uibutton(buttons,'Text','Cancel','Tag','pipeline-static-cancel','ButtonPushedFcn',@(~,~)delete(obj));
+            if ~isempty(onAdvanced)
+                uibutton(buttons,'Text','Edit Module...','Tag','pipeline-static-advanced', ...
+                    'Tooltip','Open module-specific and structured parameters', ...
+                    'ButtonPushedFcn',@(~,~)obj.advanced());
+            end
+            cancel = uibutton(buttons,'Text','Cancel','Tag','pipeline-static-cancel', ...
+                'ButtonPushedFcn',@(~,~)delete(obj));
+            cancel.Layout.Column = 2;
             apply = uibutton(buttons,'Text','Apply','Tag','pipeline-static-apply','ButtonPushedFcn',@(~,~)obj.apply());
+            apply.Layout.Column = 3;
             if isempty(obj.Keys), apply.Enable = 'off'; end
             obj.Status = uilabel(root,'Text','','Interpreter','none','Tag','pipeline-static-status');
             obj.Figure.Visible = 'on';

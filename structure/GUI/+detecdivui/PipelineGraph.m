@@ -4,8 +4,9 @@ classdef PipelineGraph < handle
         OnSelect = []
         OnToggle = []
         OnStatus = []
-        OnEdit = []
-        OnChangeType = []
+        OnReplace = []
+        OnAdd = []
+        EditableModules = false
     end
     properties (SetAccess = private)
         Axes
@@ -39,9 +40,19 @@ classdef PipelineGraph < handle
             obj.Model.routes = layout.routes; obj.Model.issues = layout.issues;
             obj.Revision = obj.Revision+1; revision = obj.Revision;
             delete(obj.NodeMenus(isgraphics(obj.NodeMenus))); obj.NodeMenus = gobjects(0);
+            ax = obj.Axes;
+            if obj.EditableModules && ~isempty(obj.OnAdd)
+                background = uicontextmenu(ancestor(ax,'figure'),'Tag','pipeline-graph-background-menu');
+                obj.NodeMenus(end+1) = background;
+                uimenu(background,'Text','Add Module...','Tag','pipeline-module-add', ...
+                    'MenuSelectedFcn',@(~,~)obj.add(revision));
+                ax.ContextMenu = background;
+                ax.Parent.ContextMenu = background;
+                obj.Grid.Parent.ContextMenu = background;
+            end
             active = find(strcmp({layout.routes.key},obj.SelectedEdge),1);
             if isempty(active), obj.SelectedEdge = ''; end
-            ax = obj.Axes; cla(ax); hold(ax,'on'); n = numel(nodes);
+            cla(ax); hold(ax,'on'); n = numel(nodes);
             obj.Grid.RowHeight = {max(100,n*68+12)};
             ax.XLim = layout.xlim; ax.YLim = layout.ylim;
             if n == 0, hold(ax,'off'); return; end
@@ -67,16 +78,14 @@ classdef PipelineGraph < handle
             for k = 1:n
                 node = nodes(k); bounds = layout.bounds(k,:); y = bounds(2);
                 menu = [];
-                if ~isempty(obj.OnEdit) || ~isempty(obj.OnChangeType)
+                if ~isempty(obj.OnSelect) && (~isempty(obj.OnAdd) || ~isempty(obj.OnReplace))
                     menu = uicontextmenu(ancestor(ax,'figure'),'Tag','pipeline-module-menu','UserData',node.id);
                     obj.NodeMenus(end+1) = menu;
-                    if ~isempty(obj.OnEdit)
-                        uimenu(menu,'Text','Edit Module...','Tag','pipeline-module-edit', ...
-                            'MenuSelectedFcn',@(~,~)obj.edit(k,revision,false));
-                    end
-                    if ~isempty(obj.OnChangeType)
-                        uimenu(menu,'Text','Change Type...','Tag','pipeline-module-change-type', ...
-                            'MenuSelectedFcn',@(~,~)obj.edit(k,revision,true));
+                    uimenu(menu,'Text','Select Module','Tag','pipeline-module-select', ...
+                        'MenuSelectedFcn',@(~,~)obj.select(k,revision));
+                    if obj.EditableModules && ~isempty(obj.OnReplace)
+                        uimenu(menu,'Text','Replace Module...','Tag','pipeline-module-replace', ...
+                            'MenuSelectedFcn',@(~,~)obj.replace(k,revision));
                     end
                 end
                 [face,edge] = obj.colors(obj.field(node,'type',''));
@@ -91,11 +100,11 @@ classdef PipelineGraph < handle
                 rectangle(ax,'Position',bounds,'Curvature',.10, ...
                     'FaceColor',face,'EdgeColor',edge,'LineWidth',width, ...
                     'Tag','pipeline-graph-node','UserData',k,'ContextMenu',menu, ...
-                    'ButtonDownFcn',@(~,~)obj.select(k,revision));
+                    'ButtonDownFcn',@(~,~)obj.clickNode(k,revision));
                 name = char(string(obj.field(node,'name',node.id)));
                 text(ax,bounds(1)+.06,y+.49,name,'Interpreter','none','FontSize',11,'FontWeight','bold', ...
                     'Tag','pipeline-graph-name','UserData',name,'ContextMenu',menu, ...
-                    'Color',[.14 .18 .22],'ButtonDownFcn',@(~,~)obj.select(k,revision));
+                    'Color',[.14 .18 .22],'ButtonDownFcn',@(~,~)obj.clickNode(k,revision));
                 state = obj.field(node,'type','');
                 if ~isempty(statuses{k})
                     if any(strcmp(state,{'resource','question'})), state = statuses{k};
@@ -104,7 +113,7 @@ classdef PipelineGraph < handle
                 state = char(string(state));
                 text(ax,bounds(1)+.06,y+.20,state,'Interpreter','none','FontSize',10, ...
                     'Tag','pipeline-graph-state','UserData',state,'ContextMenu',menu, ...
-                    'Color',[.35 .39 .43],'ButtonDownFcn',@(~,~)obj.select(k,revision));
+                    'Color',[.35 .39 .43],'ButtonDownFcn',@(~,~)obj.clickNode(k,revision));
                 if ~isempty(obj.OnToggle)
                     mark = '□'; if included(k), mark = '☑'; end
                     text(ax,.01,y+.38,mark,'FontSize',18,'Color',edge, ...
@@ -155,14 +164,22 @@ classdef PipelineGraph < handle
             obj.SelectedEdge = '';
             detecdivui.Callback.call(obj.OnSelect,index);
         end
+        function clickNode(obj,index,revision)
+            if strcmp(ancestor(obj.Axes,'figure').SelectionType,'alt'), return; end
+            obj.select(index,revision);
+        end
         function toggle(obj,index,revision)
             if revision ~= obj.Revision, return; end
+            if strcmp(ancestor(obj.Axes,'figure').SelectionType,'alt'), return; end
             detecdivui.Callback.call(obj.OnToggle,index);
         end
-        function edit(obj,index,revision,changeType)
-            if revision ~= obj.Revision, return; end
-            if changeType, callback = obj.OnChangeType; else, callback = obj.OnEdit; end
-            detecdivui.Callback.call(callback,index);
+        function replace(obj,index,revision)
+            if revision ~= obj.Revision || ~obj.EditableModules, return; end
+            detecdivui.Callback.call(obj.OnReplace,index);
+        end
+        function add(obj,revision)
+            if revision ~= obj.Revision || ~obj.EditableModules, return; end
+            detecdivui.Callback.call(obj.OnAdd);
         end
         function selectEdge(obj,index,revision)
             if revision ~= obj.Revision, return; end

@@ -61,8 +61,8 @@ The ROIs assistant scopes drawing preparation, preview and creation in its visib
 ```matlab
 detecdivui.progressTest();
 detecdivui.progressLegacyTest(fullfile(pwd,'docs','DETECTIVE_UI_PROGRESS_INVENTORY.csv'));
-detecdivui.pipelineSettingsTest('',true);
-detecdivui.newRunTest('',true);
+detecdivui.pipelineSettingsTest();
+detecdivui.newRunTest();
 ```
 
 The native progress test covers nested and independent owners, hidden-widget fallback, error unwinding, early scope removal, real project-load metadata callbacks, failed file opens, manual dialog close and deleted parents. Viewer smoke/display/workspace/pipeline/lazy-image regressions cover the connected controls. Optional PNG capture checks footer layout at the default compact width. Runtime/source equality and scoped ownership of synchronous dialog sites are checked statically for all five principal apps; representative advanced-editor construction is exercised natively. Score's ROI-save menu callback was also exercised on a temporary H5 store, and its existing GT-progress regression passed. Real acquisition processing, remote submission and every scientific error/cancel branch are not executed by these UI tests.

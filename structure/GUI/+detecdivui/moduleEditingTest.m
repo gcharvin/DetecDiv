@@ -22,56 +22,38 @@ settings.selectedNodes = {'grid_a','grid_b','grid_c'};
 overrides = [struct('id','grid_a','params',struct('referenceFrame',2)), ...
     struct('id','grid_b','params',struct('referenceFrame',3))];
 w.Draft.import(settings,overrides); w.refresh();
-steps = findall(w.SettingsFigure,'Tag','pipeline-steps');
-steps.CellSelectionCallback(steps,struct('Indices',[2 1]));
-edit = findall(w.SettingsFigure,'Tag','pipeline-edit-module');
-change = findall(w.SettingsFigure,'Tag','pipeline-change-type');
-assert(strcmp(edit.Enable,'on') && strcmp(change.Enable,'on'));
-edit.ButtonPushedFcn(edit,[]); editor = w.AdvancedEditor;
-assert(strcmp(editor.TabGroup.SelectedTab.UserData.nodeId,'grid_b'));
-assert(editor.MainTabGroup.SelectedTab == editor.BuildTab && strcmp(editor.RunButton.Enable,'off'));
-% Selecting another module reuses the open designer and its pending edits.
-same = w.editModule('grid_a'); assert(same == editor);
-editor.changeViewerModuleType('grid_a',[]); % cancelled catalogue selection
-assert(strcmp(editor.exportViewerDraft().pipeline.nodes(1).type,'roiGrid'));
-editor.changeViewerModuleType('grid_a',struct('type','roiManual','pkg','roiManual', ...
-    'paramsPatch',struct('keepExisting',true)));
-state = editor.exportViewerDraft();
-assert(strcmp(state.pipeline.nodes(1).id,'grid_a') && strcmp(state.pipeline.nodes(1).type,'roiManual'));
-assert(~isfield(state.pipeline.nodes(1).params,'gridCount') && state.pipeline.nodes(1).params.keepExisting);
-assert(isequaln(state.pipeline.edges,originalEdges),'Module replacement rewired the graph.');
-assert(isequaln(template.nodes,originalNodes));
-editor.returnToViewer();
-assert(strcmp(w.Template.nodes(1).type,'roiManual') && w.Template ~= template);
+figure = v.widgetFigure('Pipeline');
+overview = findall(figure,'Tag','pipeline-overview');
+details = findall(figure,'Tag','pipeline-detail-tabs');
+assert(details.Layout.Row == 2 && isequal(details.Parent,overview.Parent));
+assert(ancestor(w.CompactGraph.Axes,'uipanel').Parent.Parent.Parent.Layout.Column == 2);
+assert(isempty(findall(figure,'Tag','pipeline-edit-module')) && isempty(findall(figure,'Tag','pipeline-editor')));
+invoke(findall(blockMenu('grid_b'),'Tag','pipeline-module-select'));
+label = findall(figure,'Tag','pipeline-selected-module');
+assert(startsWith(label.Text,'grid_b') && strcmp(details.SelectedTab.Title,'Module'));
+invoke(findall(blockMenu('grid_a'),'Tag','pipeline-module-replace'));
+picker = findall(groot,'Tag','pipeline-module-picker');
+status = findall(figure,'Tag','pipeline-status');
+assert(isscalar(picker),'%s',status.Text); delete(picker);
+assert(isequaln(template.nodes,originalNodes) && w.Template == template);
+invoke(findall(blockMenu('grid_a'),'Tag','pipeline-module-replace'));
+choose('roiManual');
+assert(strcmp(w.Template.nodes(1).id,'grid_a') && strcmp(w.Template.nodes(1).type,'roiManual'));
+assert(~isfield(w.Template.nodes(1).params,'gridCount') && w.Template ~= template);
 assert(strcmp(w.Setup.values().runId,'My draft') && strcmp(w.Setup.values().frames,'2:5'));
 assert(~w.Draft.has('grid_a','referenceFrame') && w.Draft.has('grid_b','referenceFrame'));
 effective = w.Draft.effectiveNodes(); assert(effective(2).params.referenceFrame == 3);
 assert(isequaln(w.Template.edges,originalEdges) && isequaln(template.nodes,originalNodes));
-% Right-click actions target IDs rather than a previous table selection.
-menus = findall(v.widgetFigure('Pipeline'),'Tag','pipeline-module-menu');
-menu = menus(strcmp({menus.UserData},'grid_c'));
-action = findall(menu,'Tag','pipeline-module-edit'); action.MenuSelectedFcn(action,[]);
-editor = w.AdvancedEditor; assert(strcmp(editor.TabGroup.SelectedTab.UserData.nodeId,'grid_c'));
-% Exercise the existing designer's type-change catalogue callback as well.
-items = findall(editor.UIFigure,'Type','uimenu'); chosen = [];
-for k = 1:numel(items)
-    data = items(k).UserData;
-    if isstruct(data) && isfield(data,'action') && strcmp(data.action,'change_type') && ...
-            strcmp(data.nodeType,'roiManual') && strcmp(data.pkg,'roiManual')
-        chosen = items(k); break;
-    end
-end
-assert(~isempty(chosen) && strcmp(chosen.Enable,'on'));
-chosen.MenuSelectedFcn(chosen,struct('Source',chosen));
-assert(strcmp(editor.exportViewerDraft().pipeline.nodes(3).type,'roiManual'));
-beforeDiscard = w.Template; editor.discardViewerDraft(); w.openSettings('Steps');
-assert(w.Template == beforeDiscard && strcmp(w.Template.nodes(3).type,'roiGrid'));
-assert(strcmp(w.Setup.values().frames,'2:5') && w.Draft.has('grid_b','referenceFrame'));
+add = findall(w.CompactGraph.Axes.ContextMenu,'Tag','pipeline-module-add');
+invoke(add); choose('roiGrid');
+assert(numel(w.Template.nodes)==4 && strcmp(w.Template.nodes(4).pkg,'roiGrid'));
+assert(ismember(w.Template.nodes(4).id,w.Draft.Settings.selectedNodes));
+assert(isequaln(w.Template.edges,originalEdges) && isequaln(template.nodes,originalNodes));
 if ~isempty(previewPath)
     w.SettingsFigure.Position = [230 140 700 800]; drawnow;
     exportapp(w.SettingsFigure,previewPath);
 end
-% Editing a historical graph forks its snapshot and never changes run.json.
+% Historical graphs stay read-only. Use Pipeline creates an editable copy.
 run = pipelineRun(); run.runId = 'completed_1'; run.templateId = template.strid;
 run.status = 'done'; run.path = fullfile(folder,project.io.file,'pipeline',run.runId);
 run.ctx.pipelineSpec = struct('name',template.strid,'nodes',template.nodes, ...
@@ -81,15 +63,41 @@ pipelineRunSave(run); source = fileread(fullfile(run.path,'run.json')); original
 project.processing.pipelineRun = run; w.refresh();
 picker = findall(w.SettingsFigure,'Tag','pipeline-run-picker');
 picker.Value = run.runId; picker.ValueChangedFcn(picker,[]);
-editor = w.editModule('grid_b');
-assert(~isempty(editor) && isempty(w.Template.path));
-assert(strcmp(editor.TabGroup.SelectedTab.UserData.nodeId,'grid_b'));
-editor.changeViewerModuleType('grid_b',struct('type','roiManual','pkg','roiManual'));
-editor.returnToViewer();
+assert(isempty(findall(blockMenu('grid_b'),'Tag','pipeline-module-replace')));
+assert(isempty(w.CompactGraph.Axes.ContextMenu));
+w.useRunPipeline();
+invoke(findall(blockMenu('grid_b'),'Tag','pipeline-module-replace')); choose('roiManual');
 assert(strcmp(w.Template.nodes(2).type,'roiManual') && isempty(w.Setup.values().runId));
 assert(isequaln(run.ctx,originalContext) && strcmp(fileread(fullfile(run.path,'run.json')),source));
 assert(isempty(dir(fullfile(folder,'**','*.h5'))));
-disp('Module editing test passed: direct selected-module editing, catalogue replacement, intact graph links, preserved draft settings, discard and protected historical runs.');
+disp('Module editing test passed: layout, graph menus, catalogue, cancellations, links, run overrides and history.');
+
+    function menu = blockMenu(id)
+        menus = findall(figure,'Tag','pipeline-module-menu');
+        menu = menus(strcmp({menus.UserData},id));
+        assert(isscalar(menu));
+    end
+
+    function choose(pkg)
+        picker = findall(groot,'Tag','pipeline-module-picker');
+        list = findall(picker,'Tag','pipeline-module-choices');
+        index = find(endsWith(string(list.Items),[pkg ']']),1);
+        assert(~isempty(index),['Catalogue module not found: ' pkg]);
+        list.Value = index;
+        confirm = findall(picker,'Tag','pipeline-module-confirm');
+        confirm.ButtonPushedFcn(confirm,[]);
+        message = '';
+        if isgraphics(picker)
+            labels = findall(picker,'Type','uilabel');
+            if ~isempty(labels), message = labels(1).Text; end
+        end
+        assert(~isgraphics(picker),'%s',message);
+    end
+end
+
+function invoke(item)
+assert(isscalar(item),'The graph context menu action is missing.');
+item.MenuSelectedFcn(item,[]);
 end
 
 function e = edge(from,to)

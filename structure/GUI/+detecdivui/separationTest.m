@@ -30,9 +30,8 @@ template.nodes = struct('id','manual_1','name','Define ROIs','type','roiManual',
     'pkg','roiManual','func','roiManual.process','params',p,'enabled',true);
 original = template.nodes;
 widget = viewer.Pipeline; widget.addTemplate(template); widget.newRun();
-assert(isempty(findall(viewer.widgetFigure('Pipeline'),'Tag','pipeline-parameters')));
-assert(~isempty(findall(widget.SettingsFigure,'Tag','pipeline-parameters')));
-assert(strcmp(widget.SettingsFigure.Visible,'on'));
+assert(isequal(widget.SettingsFigure,viewer.widgetFigure('Pipeline')));
+assert(isscalar(findall(widget.SettingsFigure,'Tag','pipeline-parameters')));
 control = widget.Setup.Controls.runId; control.Value = 'manual_run'; control.ValueChangedFcn(control,[]);
 widget.defineROIs(); viewer.ROIs.addRectangle([10 11 4 4]);
 viewer.closeROITool(); widget.defineROIs();
@@ -41,20 +40,10 @@ assert(isequal(widget.Template.nodes.params,p));
 ctx = viewer.ROIs.apply(); assert(~isempty(ctx));
 assert(numel(project.fov.roi) == 2 && isequal(template.nodes,original));
 assert(isequal(widget.Template.nodes.params.manualRois.rect,[10 11 4 4]));
-workspaceName = matlab.lang.makeUniqueStrings(matlab.lang.makeValidName(project.io.file),evalin('base','who'),namelengthmax);
-clearPublished = onCleanup(@()evalin('base',['clear ' workspaceName]));
-editor = widget.openEditor();
-message = findall(viewer.widgetFigure('Pipeline'),'Tag','pipeline-status');
-assert(~isempty(editor),message.Text);
-closeEditor = onCleanup(@()deleteIfValid(editor));
-assert(strcmp(editor.TemplateidEditField.Value,'manual_run'));
-control = editor.RuntimeOutputPolicyDropDown; control.Value = 'upsert'; control.ValueChangedFcn(control,[]);
-control = editor.ExecutionDropDown; control.Value = 'CPU';
-editor.requestViewerRois('manual_1');
+control = widget.Setup.Controls.outputPolicy; control.Value = 'upsert'; control.ValueChangedFcn(control,[]);
+control = widget.Setup.Controls.gpuPolicy; control.Value = 'cpu'; control.ValueChangedFcn(control,[]);
+widget.defineROIs();
 viewer.ROIs.addRectangle([16 3 4 5]); ctx = viewer.ROIs.apply(); assert(~isempty(ctx));
-state = editor.exportViewerDraft();
-assert(numel(state.pipeline.nodes.params.manualRois) == 2);
-editor.returnToViewer(); assert(~isvalid(editor)); clear closeEditor;
 ctx = widget.context();
 assert(strcmp(ctx.io.existingPolicy,'upsert') && strcmp(ctx.run.gpuPolicy,'cpu'));
 assert(strcmp(widget.Setup.Controls.runId.Value,'manual_run'));
@@ -68,7 +57,8 @@ assert(~isempty(fromDisk),message); assert(isscalar(fromDisk.processing.pipeline
 saved.status = 'running'; pause(1.7); drawnow;
 follow = findall(viewer.widgetFigure('Pipeline'),'Tag','pipeline-run-state');
 assert(strcmp(follow.Text,'running')); beforeContext = saved.ctx;
-assert(isempty(widget.openEditor()) && isequaln(saved.ctx,beforeContext)); saved.status = 'new';
+assert(strcmp(findall(widget.SettingsFigure,'Tag','pipeline-launch').Enable,'off') && ...
+    isequaln(saved.ctx,beforeContext)); saved.status = 'new';
 alias = matlab.lang.makeUniqueStrings('ddUiManualTemplate',evalin('base','who'),namelengthmax);
 clearAlias = onCleanup(@()evalin('base',['clear ' alias])); assignin('base',alias,template);
 viewer.refreshWorkspace();
@@ -96,8 +86,5 @@ assert(numel(viewer.Sessions) == count && isequal(viewer.Session.Project,fromDis
 assert(strcmp(widget.Setup.Controls.runId.Value,'manual_run'));
 delete(viewer); clear closeViewer;
 assert(isempty(timerfindall('Tag','DetecDivPipelineFollow')));
-disp('Separation test passed: compact widget, shared advanced round-trip, native ROI shapes, backend append and pattern preview.');
-end
-function deleteIfValid(object)
-if isvalid(object), delete(object); end
+disp('Separation test passed: compact widget, native run settings, native ROI shapes, backend append and pattern preview.');
 end

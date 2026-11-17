@@ -62,7 +62,7 @@ classdef RunDraft < handle
             node = obj.node(nodeId);
             assert(isfield(node.params,key),'detecdivui:RunParameter','Unknown parameter: %s',key);
             assert(strcmp(pipelineParamScope(node,key),'run'),'detecdivui:TemplateParameter', ...
-                'Use Editor to change template parameters.');
+                'Change template parameters in the Module tab.');
             base = node.params.(key); kind = obj.valueKind(base);
             switch kind
                 case 'number'
@@ -85,7 +85,7 @@ classdef RunDraft < handle
                     value = base;
                     if isstring(base{end}), value{end} = string(chosen); else, value{end} = chosen; end
                 otherwise
-                    error('detecdivui:RunParameterType','Use Editor for arrays and structured parameters.');
+                    error('detecdivui:RunParameterType','This value is not available as a scalar run override.');
             end
             if isequaln(value,base), obj.reset(nodeId,key); return; end
             index = find(strcmp({obj.Overrides.id},nodeId),1);

@@ -68,11 +68,15 @@ assert(w.Proposal.nodes(1).params.diameter==17 && w.Proposal.canApply);
 base = jsondecode(w.Proposal.baseSignature); assert(strcmp(base.settings.frames,'all'));
 apply.ButtonPushedFcn(apply,[]); assert(isequaln(run.ctx.pipelineSpec,snapshot));
 context = w.context(); assert(~isfield(context.run,'runId') && ~isfield(context.io,'eventLogPath'));
-% Advanced edits retain the intent origin and mark the effective graph as amended.
-context = w.context(); state = struct('project',p,'pipeline',struct('nodes',w.Template.nodes, ...
-    'edges',w.Template.edges,'branches',w.Template.branches),'settings',w.Draft.Settings, ...
-    'ctx',struct('run',struct('nodeParams',w.Draft.Overrides),'workflowIntent',context.workflowIntent));
-state.pipeline.nodes(end).params.outputName = 'quantified_signal'; w.acceptAdvanced(state);
+% A native binding edit retains the intent origin and marks the graph as amended.
+w.selectDraft();
+node = findall(w.CompactGraph.Axes,'Tag','pipeline-graph-node','UserData',numel(w.Template.nodes));
+node.ButtonDownFcn(node,[]);
+table = findall(w.SettingsFigure,'Tag','pipeline-bindings');
+row = find(strcmp({table.UserData.param},'outputName'),1);
+table.CellSelectionCallback(table,struct('Indices',[row 1]));
+choice = findall(w.SettingsFigure,'Tag','pipeline-binding-value'); choice.Value = 'quantified_signal';
+edit = findall(w.SettingsFigure,'Tag','pipeline-binding-apply'); edit.ButtonPushedFcn(edit,[]);
 context = w.context(); assert(strcmp(context.workflowIntent.intent,'measure_signals') && context.workflowIntent.modifiedAfterProposal);
 assert(isequaln(run.ctx.pipelineSpec,snapshot));
 % New independent workflow storage never replaces the source template.

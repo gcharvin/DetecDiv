@@ -1,7 +1,6 @@
-function newRunTest(previewPath,checkEditor)
+function newRunTest(previewPath)
 %NEWRUNTEST Native run configuration, graph selection and real JSON round-trip.
 if nargin < 1, previewPath = ''; end
-if nargin < 2, checkEditor = false; end
 folder = tempname; mkdir(folder); cleanup = onCleanup(@()rmdir(folder,'s'));
 project = shallow(); project.io.path = folder; project.io.file = 'Graph experiment';
 mkdir(fullfile(folder,project.io.file));
@@ -43,6 +42,7 @@ ctx = widget.context();
 assert(isequal(ctx.sel.fovs,2) && isequal(ctx.sel.rois,2) && isequal(ctx.sel.frames,[1 3 5]));
 assert(isequal(ctx.run.selectedNodes,{'grid_2'}) && strcmp(ctx.run.runPolicy,'restart'));
 assert(strcmp(ctx.io.existingPolicy,'replace') && strcmp(ctx.run.gpuPolicy,'cpu'));
+assert(strcmp(ctx.exec.python.backend,'wsl'));
 assert(isequal(ctx.roiList,project.fov(2).roi(2)) && isempty(ctx.roiList.image));
 [~,report] = widget.check('validate');
 assert(isscalar(report.nodes) && strcmp(report.nodes.id,'grid_2'));
@@ -54,21 +54,6 @@ catch
     failed = true;
 end
 assert(failed); setField(fields.frames,'1:2:5');
-if checkEditor
-    projectName = matlab.lang.makeValidName(project.io.file);
-    projectName = matlab.lang.makeUniqueStrings(projectName,evalin('base','who'),namelengthmax);
-    clearPublished = onCleanup(@()evalin('base',['clear ' projectName]));
-    editor = widget.openEditor(); assert(~isempty(editor)); closeEditor = onCleanup(@()delete(editor));
-    editor.UIFigure.Visible = 'off';
-    assert(strcmp(editor.TemplateidEditField.Value,'analysis_1'));
-    assert(strcmp(editor.ResumeoptionsDropDown.Value,'Restart from scratch'));
-    assert(strcmp(editor.RuntimeOutputPolicyDropDown.Value,'replace'));
-    assert(isequal(detecdivui.RunSetup.selection(editor.RuntimeFovsEditField.Value),2));
-    assert(isequal(detecdivui.RunSetup.selection(editor.RuntimeRoisEditField.Value),2));
-    assert(strcmp(editor.RuntimeFramesEditField.Value,'1  3  5') || ...
-        isequal(detecdivui.RunSetup.selection(editor.RuntimeFramesEditField.Value),[1 3 5]));
-    clear closeEditor clearPublished;
-end
 saved = widget.saveRun(); assert(~isempty(saved));
 assert(strcmp(saved.status,'new') && isfile(fullfile(saved.path,'run.json')));
 [loaded,message] = pipelineRunLoad(saved.path); assert(~isempty(loaded),message);

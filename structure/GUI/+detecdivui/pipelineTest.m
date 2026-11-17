@@ -1,7 +1,6 @@
-function pipelineTest(previewPath,checkEditor)
+function pipelineTest(previewPath)
 %PIPELINETEST Real widgets, shared validators, no execution and layout migration.
 if nargin < 1, previewPath = ''; end
-if nargin < 2, checkEditor = false; end
 folder = tempname; mkdir(folder);
 cleanup = onCleanup(@()rmdir(folder,'s'));
 template = pipelineConstruct(folder,'Measure cells',1);
@@ -61,18 +60,6 @@ run = pipelineRun(); run.runId = 'review_1'; run.templateId = template.strid; ru
 project.processing.pipelineRun = run; viewer.Pipeline.refresh();
 runs = findall(figure,'Tag','pipeline-runs'); assert(strcmp(runs.Data{1,1},'review_1'));
 project.processing.pipelineRun = [];
-if checkEditor
-    projectName = matlab.lang.makeValidName(char(string(project.io.file)));
-    projectName = matlab.lang.makeUniqueStrings(projectName,evalin('base','who'),namelengthmax);
-    clearPublished = onCleanup(@()evalin('base',['clear ' projectName]));
-    editor = viewer.Pipeline.openEditor();
-    assert(~isempty(editor),'Advanced pipeline editor did not open.');
-    closeEditor = onCleanup(@()delete(editor));
-    editor.UIFigure.Visible = 'off';
-    assert(any(strcmp(editor.UISelectedModuleTable.Data(:,3),'custom')));
-    assert(contains(editor.RuntimeProjectTargetEditField.Value,project.io.file));
-    clear closeEditor clearPublished;
-end
 % Float, redock, save and restore the same Pipeline controls.
 viewer.Host.setDocked('Pipeline',false);
 assert(~viewer.Host.isDocked('Pipeline'));

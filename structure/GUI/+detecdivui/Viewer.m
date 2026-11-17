@@ -1068,10 +1068,10 @@ classdef Viewer < handle
             end
         end
         function newPipeline(obj)
-            obj.Host.focusWidget('Pipeline'); obj.Pipeline.newTemplate(); obj.Pipeline.openDefinitionEditor();
+            obj.Host.focusWidget('Pipeline'); obj.Pipeline.newTemplate(); obj.Pipeline.chooseModule();
         end
         function editPipeline(obj)
-            obj.Host.focusWidget('Pipeline'); obj.Pipeline.openDefinitionEditor();
+            obj.Host.focusWidget('Pipeline'); obj.Pipeline.openSettings('Module');
         end
         function showProjectRuns(obj)
             obj.Host.focusWidget('Pipeline'); obj.Pipeline.showLibrary();
@@ -1177,7 +1177,6 @@ classdef Viewer < handle
             obj.Pipeline.OnStatus = detecdivui.Callback(obj,'widgetEvent','status');
             obj.Pipeline.OnChanged = detecdivui.Callback(obj,'widgetEvent','pipelineChanged');
             obj.Pipeline.OnDefineROIs = detecdivui.Callback(obj,'widgetEvent','defineROIs');
-            obj.Pipeline.OnProjectUpdated = detecdivui.Callback(obj,'addProject');
             obj.Pipeline.OnTemplateOpened = detecdivui.Callback(obj,'widgetEvent','templateOpened');
             obj.Pipeline.rebindCallbacks();
             obj.ProjectProgress.Route = detecdivui.Callback(obj,'widgetEvent','progressOwner','Projects');

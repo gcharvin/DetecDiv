@@ -1,7 +1,6 @@
-function pipelineSettingsTest(previewPath,checkEditor)
+function pipelineSettingsTest(previewPath)
 %PIPELINESETTINGSTEST Native editing, shared validation, review and run handoff.
 if nargin < 1, previewPath = ''; end
-if nargin < 2, checkEditor = false; end
 folder = tempname; mkdir(folder);
 cleanup = onCleanup(@()rmdir(folder,'s'));
 pixels = uint16(magic(8));
@@ -69,19 +68,6 @@ nodes = findall(figure,'Tag','pipeline-run-nodes'); assert(strcmp(nodes.Data{1,2
 assert(strcmp(runs.Data{1,2},'done'));
 runs.CellSelectionCallback(runs,struct('Indices',[1 1]));
 assert(strcmp(viewer.Pipeline.LastRunReview.status,'done'));
-if checkEditor
-    picker = findall(figure,'Tag','pipeline-run-picker');
-    picker.Value = 'draft'; picker.ValueChangedFcn(picker,[]);
-    projectName = matlab.lang.makeValidName(char(string(project.io.file)));
-    projectName = matlab.lang.makeUniqueStrings(projectName,evalin('base','who'),namelengthmax);
-    clearPublished = onCleanup(@()evalin('base',['clear ' projectName]));
-    editor = viewer.Pipeline.openEditor(); assert(~isempty(editor));
-    closeEditor = onCleanup(@()delete(editor)); editor.UIFigure.Visible = 'off';
-    assert(contains(editor.RuntimeProjectTargetEditField.Value,project.io.file));
-    assert(strcmp(editor.TemplateidEditField.Value,draft.runId));
-    assert(strcmp(editor.ResumeoptionsDropDown.Value,'Resume previous progress'));
-    assert(strcmp(editor.RuntimeOutputPolicyDropDown.Value,'skip')); clear closeEditor clearPublished;
-end
 viewer.Host.setDocked('Pipeline',false); viewer.Host.setDocked('Pipeline',true);
 assert(isequal(table,findall(figure,'Tag','pipeline-parameters')));
 viewer.closeProject(2);

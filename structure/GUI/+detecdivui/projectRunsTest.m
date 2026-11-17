@@ -1,7 +1,6 @@
-function projectRunsTest(previewPath,checkEditor)
+function projectRunsTest(previewPath)
 %PROJECTRUNSTEST Project-linked pipeline browsing and frozen run reuse.
 if nargin < 1, previewPath = ''; end
-if nargin < 2, checkEditor = false; end
 folder = tempname; mkdir(folder); cleanFolder = onCleanup(@()rmdir(folder,'s'));
 p = shallow(); p.io.path = folder; p.io.file = 'Run history'; mkdir(fullfile(folder,p.io.file));
 p.fov.id = 'Position'; p.fov.srcpath = {'Z:\missing-raw'};
@@ -86,27 +85,6 @@ if ~isempty(previewPath)
     v.showProjectRuns(); v.Host.show(); drawnow; pause(.4); v.Host.capture(previewPath);
 end
 disp('Project runs test passed: project and FOV/ROI links, filtered history, snapshots, frozen forks and switching projects.');
-if ~checkEditor, return; end
-% Definition editing is available without a project or a run. Runtime output
-% policy must not rewrite ROI-extraction defaults when returning a definition.
-empty = detecdiv_ui([],'Visible','off','DiscoverWorkspace',false,'LayoutFile','','AutoSaveLayout',false,'RecentProjectsFile','','RecentPipelinesFile','');
-cleanEmpty = onCleanup(@()delete(empty)); stop(timerfindall('Tag','DetecDivDockMenu'));
-t = empty.Pipeline.newTemplate('Independent');
-baseNames = evalin('base','who');
-t.nodes = struct('id','extract','name','Extract','type','roiExtract','pkg','roiExtract', ...
-    'func','roiExtract.process','enabled',true,'params',struct('pkg','roiExtract','extractChannels','@source','extend',true));
-saved = t.nodes; editor = empty.Pipeline.openDefinitionEditor(); assert(~isempty(editor));
-assert(strcmp(editor.UIFigure.Name,'Pipeline Designer') && strcmp(editor.NewRunButton.Enable,'off'));
-state = editor.exportViewerDraft(); assert(isempty(state.project) && state.pipeline.nodes.params.extend);
-state.pipeline.nodes.name = 'Extract ROI Images'; empty.Pipeline.acceptAdvanced(state);
-assert(strcmp(empty.Pipeline.Template.nodes.name,'Extract ROI Images') && isequaln(t.nodes,saved));
-editor.clearViewerBridge(); delete(editor);
-empty.Pipeline.saveTemplate(folder);
-assert(isfile(fullfile(empty.Pipeline.Template.path,'pipeline.json')) && isempty(empty.Sessions));
-assert(isequal(baseNames,evalin('base','who')),'Definition editing unexpectedly changed workspace variables.');
-assert(isempty(p.fov.roi.image) && isempty(dir(fullfile(folder,'**','*.h5'))));
-disp('Standalone definition editor test passed.');
-
     function select(table,name)
         row = find(strcmp(table.Data(:,1),name),1);
         assert(~isempty(row),['Missing table row: ' name]);
