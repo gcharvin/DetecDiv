@@ -9,6 +9,9 @@ function testFeaturesAlignAbsoluteFramesAndSelectMatrixColumn(testCase)
 [X,schema]=lstm_timeseries.features(c,c.roi(1));
 verifySize(testCase,X,[2 8]);verifyEqual(testCase,X(2,:),2*(1:8)+2);
 verifyEqual(testCase,schema(2).column,2);
+windows = lstm_timeseries.parameters(c,struct('feature1','input \ a'));
+verifyEqual(testCase,windows.feature1,schema(1).selector);
+verifyEqual(testCase,lstm_timeseries.features(c,c.roi(1),windows),X);
 c.roi(1).data(1).groupid="input";
 verifyEqual(testCase,lstm_timeseries.features(c,c.roi(1)),X);
 c.roi(1).data(1).data.frame=(2:9)';

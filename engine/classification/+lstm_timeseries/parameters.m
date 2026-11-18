@@ -53,7 +53,13 @@ for k=1:p.featureCount
     key=sprintf('feature%d',k);col=sprintf('featureColumn%d',k);
     if ~isfield(p,key),p.(key)='';end
     if iscell(p.(key)),p.(key)=p.(key){end};end
-    p.(key)=char(string(p.(key)));
+    selector = char(string(p.(key)));
+    % A Windows worker can translate the slash in a pipeline binding.
+    selector = strrep(selector,' \ ',' / ');
+    if ~contains(selector,'/') && count(selector,'\') == 1
+        selector = strrep(selector,'\','/');
+    end
+    p.(key) = selector;
     if ~isfield(p,col),p.(col)=1;end
     v=p.(col);assert(isnumeric(v)&&isscalar(v)&&isfinite(v)&&v>=1&&v==fix(v), ...
         'lstm_timeseries:FeatureColumn','%s must be a positive column index.',col);

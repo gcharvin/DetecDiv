@@ -5,13 +5,17 @@ classifierBinding.numericSeries(roiObj); % materialize persisted dataseries if n
 n=annotationManager.frameCount(roiObj);data=roiObj.data;
 assert(n>0,'lstm_timeseries:NoFrames','ROI %s has no temporal rows.',roiObj.id);
 X=nan(p.featureCount,n);schema=struct('selector',{},'group',{},'variable',{},'column',{});
+annotationGroup = classif.strid;
+if isa(classif,'classi') && ~isempty(classif.datasetAnnotationSpec)
+    annotationGroup = classif.datasetAnnotationSpec.components(1).groundTruth.groupId;
+end
 for k=1:p.featureCount
     selector=strtrim(p.(sprintf('feature%d',k)));column=p.(sprintf('featureColumn%d',k));
     parts=regexp(selector,'\s*/\s*','split');
     assert(numel(parts)==2&&all(strlength(string(parts))>0)&&~startsWith(selector,'@'), ...
         'lstm_timeseries:FeatureBinding','Input %d requires a resolved "group / variable" binding, got "%s".',k,selector);
     group=parts{1};variable=parts{2};
-    assert(~strcmp(group,classif.strid)&&~endsWith(variable,'_training'), ...
+    assert(~any(strcmp(group,{classif.strid,annotationGroup}))&&~endsWith(variable,'_training'), ...
         'lstm_timeseries:GroundTruthInput','Training labels and the classifier own output cannot be input features.');
     match=find(strcmp(string({data.groupid}),string(group)));
     assert(numel(match)==1,'lstm_timeseries:MissingSeries','ROI %s: expected one dataseries "%s".',roiObj.id,group);
