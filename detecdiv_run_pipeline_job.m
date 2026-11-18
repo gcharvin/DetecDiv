@@ -59,6 +59,17 @@ function result = detecdiv_run_pipeline_job(jobInput)
             error('detecdiv_run_pipeline_job:PipelineLoadFailed', '%s', msg);
         end
         ctx = localBuildExecutionContext(payload, shallowObj, pipeObj);
+        if isequal(localGetField(localGetField(payload,'execution',struct()), 'format_classifier_training', false), true)
+            assert(classifierScopedRun && strcmp(ctx.execution.requested_mode,'local_process') && ...
+                strcmp(localGetText(ctx,{'run','intent'},''),'train'), ...
+                'detecdiv:ClassifierFormatScope', 'Training data formatting requires a local classifier job.');
+            result.run_id = localGetText(payload, {'run_request','run_id'}, '');
+            result.pipeline_json_path = pipelineInputPath;
+            result.summary = localFormatClassifierTraining(payload, pipeObj, ctx, progressPath);
+            result.status = 'done';
+            localWriteResultIfRequested(resultPath, result);
+            return;
+        end
         if classifierScopedRun
             ctx = localAttachClassifierScopedRuntime(ctx, pipeObj, payload);
         end
@@ -86,6 +97,9 @@ function result = detecdiv_run_pipeline_job(jobInput)
             ctx.progressCallback = @(progress)localWriteWorkerProgress(progressPath, progress);
         end
 
+        if ~isempty(diaryCleanup)
+            ctx.workerConsolePath = localGetText(payload, {'execution','console_log_path'}, '');
+        end
         [ctxOut, report] = runPipelineDetecDiv(pipeObj, ctx);
         runObj.status = 'done';
         mutationManifest = detecdiv_build_run_mutation_manifest(runObj, pipeObj, report, ctxOut);
@@ -220,6 +234,52 @@ function result = detecdiv_run_pipeline_job(jobInput)
     fprintf('PIPELINE_RUN_RESULT_JSON %s\n', char(string(resultPath)));
 end
 
+function summary = localFormatClassifierTraining(payload, pipeObj, ctx, progressPath)
+    [classifier, ~] = localLoadClassifierForScopedRun(pipeObj, ctx, payload);
+    assert(~isempty(classifier) && isfield(ctx, 'sel') && ~isempty(ctx.sel.rois), ...
+        'detecdiv:ClassifierFormatSelection', 'Formatting requires a saved classifier and explicit training ROIs.');
+    message = sprintf('Formatting training data for %d ROI(s)...', numel(ctx.sel.rois));
+    fprintf('%s\n', message);
+    localWriteWorkerProgress(progressPath, struct('status','running','message',message));
+    detecdiv_check_cancel(ctx, 'Formatting classifier training data');
+    output = classifier.formatDataForTraining('Rois',ctx.sel.rois,'Frames',ctx.sel.frames);
+    detecdiv_check_cancel(ctx, 'Formatting classifier training data');
+    assert(~isempty(output), 'detecdiv:ClassifierFormatEmpty', 'The formatter returned no training data.');
+
+    summary = struct('roiCount',numel(ctx.sel.rois));
+    if isstruct(output)
+        status = localGetText(output, {'status'}, '');
+        assert(~isequal(localGetField(output,'ok',true),false) && ...
+            ~any(strcmpi(status,{'skip','failed','error','cancelled','canceled'})), ...
+            'detecdiv:ClassifierFormatFailed','The formatter did not finish successfully. See the formatting console.');
+        metrics = localGetField(output, 'metrics', struct());
+        for field = {'outputCount','framebankFrames','objectCount','skippedEmptyMaskFrames','rows'}
+            value = localGetField(metrics, field{1}, []);
+            if isnumeric(value) && isscalar(value) && isfinite(value) && value >= 0
+                summary.(field{1}) = value;
+            end
+        end
+        if isfield(summary,'outputCount')
+            summary.outputUnit = localGetText(metrics, {'outputUnit'}, 'samples');
+        end
+    elseif isnumeric(output) && isscalar(output)
+        summary.outputCount = output;
+        summary.outputUnit = 'samples';
+    end
+    for field = {'outputCount','framebankFrames'}
+        if ~isfield(summary,field{1}), continue; end
+        assert(summary.(field{1}) > 0 && isfinite(summary.(field{1})), ...
+            'detecdiv:ClassifierFormatEmpty', 'The formatter produced zero training samples. Check the reviewed frames and labels.');
+        break;
+    end
+    contract = pipelineNodeContract(pipeObj.nodes(1));
+    if contract.requirements.roi.dataSeries || any(strcmp({contract.in.name},'dataSeries'))
+        catalog = classifierBinding.catalog(classifier,'RoiIndices',ctx.sel.rois);
+        summary.dataSeriesNames = unique({catalog.seriesVariables.group},'stable');
+    end
+    localWriteWorkerProgress(progressPath, struct('value',1,'status','done','message','Training data formatted.'));
+end
+
 function nodeId = localNoRoiNodeId(exception)
     nodeId = 'ROI detection';
     pending = {exception};
@@ -296,9 +356,8 @@ function ctx = localStripWorkerCallbacks(ctx)
     if ~isstruct(ctx)
         return;
     end
-    if isfield(ctx, 'progressCallback')
-        ctx = rmfield(ctx, 'progressCallback');
-    end
+    fields = {'progressCallback','workerConsolePath'};
+    ctx = rmfield(ctx,fields(isfield(ctx,fields)));
 end
 
 function value = localProgressValueFromContext(ctx)

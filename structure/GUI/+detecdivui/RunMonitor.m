@@ -11,9 +11,12 @@ classdef RunMonitor < handle
             'hubDetail',{},'hubError',{},'subscription',{},'future',{},'queue',{},'listener',{},'drainTimer',{})
     end
     methods
-        function obj = RunMonitor(tabs)
-            obj.Tab = uitab(tabs,'Title','Monitor','Tag','pipeline-monitor-tab');
-            grid = uigridlayout(obj.Tab,[3 1],'Padding',[4 4 4 4],'RowHeight',{26,24,'1x'});
+        function obj = RunMonitor(parent)
+            if isa(parent,'matlab.ui.container.TabGroup')
+                obj.Tab = uitab(parent,'Title','Monitor','Tag','pipeline-monitor-tab');
+                parent = obj.Tab;
+            end
+            grid = uigridlayout(parent,[3 1],'Padding',[4 4 4 4],'RowHeight',{26,24,'1x'});
             obj.Runs = uidropdown(grid,'Items',{'No runs launched'},'ItemsData',0, ...
                 'Enable','off','Tag','pipeline-monitor-runs','ValueChangedFcn',@(~,~)obj.render());
             obj.Status = uilabel(grid,'Text','','Interpreter','none','Tag','pipeline-monitor-status');
@@ -31,8 +34,14 @@ classdef RunMonitor < handle
             obj.Runs.ItemsData = order;
             obj.Runs.Value = index;
             obj.Runs.Enable = 'on';
-            obj.Tab.Parent.SelectedTab = obj.Tab;
+            if isgraphics(obj.Tab), obj.Tab.Parent.SelectedTab = obj.Tab; end
             obj.append(index,['Submitting ' label]);
+        end
+        function stage(obj,index,state,message)
+            obj.Entries(index).state = state;
+            obj.Entries(index).progress = [];
+            obj.Entries(index).message = '';
+            obj.append(index,message);
         end
         function queued(obj,index)
             if strcmp(obj.Entries(index).state,'Submitting')

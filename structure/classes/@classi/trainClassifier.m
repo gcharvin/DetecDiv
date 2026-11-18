@@ -26,8 +26,20 @@ if trainingCall
     % ============================================================
     % START RUN (TRAINING)
     % ============================================================
+    workerDiary = '';
+    if isfield(runtimeCtx,'workerConsolePath')
+        workerDiary = runtimeCtx.workerConsolePath;
+    end
     classif.runStop;
-    classif.runStart(trainingFun, classif.trainingParam, 'Tag', 'Train');
+    trainRun = classif.runStart(trainingFun, classif.trainingParam, 'Tag', 'Train');
+    if ~isempty(workerDiary)
+        info = dir(workerDiary);
+        offset = 0;
+        if ~isempty(info), offset = info.bytes; end
+        diary(workerDiary);
+        trainingConsole = fullfile(classif.path,trainRun.consoleFile);
+        restoreDiary = onCleanup(@()archiveWorkerTrainingConsole(workerDiary,trainingConsole,offset)); %#ok<NASGU>
+    end
     classif.runMsg('trainClassifier started (nargin=1)');
     classif.runMsg('Classifier: %s', classif.strid);
 
@@ -121,6 +133,31 @@ else
 
     classif.runStop();
 end
+end
+
+function archiveWorkerTrainingConsole(workerDiary,trainingConsole,offset)
+% Keep the Pipeline monitor live and preserve a separate classifier log.
+try
+    diary off;
+    input = fopen(workerDiary,'rb');
+    if input >= 0
+        closeInput = onCleanup(@()fclose(input)); %#ok<NASGU>
+        output = fopen(trainingConsole,'ab');
+        if output >= 0
+            closeOutput = onCleanup(@()fclose(output)); %#ok<NASGU>
+            if fseek(input,offset,'bof') == 0
+                chunk = fread(input,65536,'*uint8');
+                while ~isempty(chunk)
+                    fwrite(output,chunk,'uint8');
+                    chunk = fread(input,65536,'*uint8');
+                end
+            end
+        end
+    end
+catch err
+    warning('trainClassifier:ConsoleArchive','Could not archive the training console: %s',err.message);
+end
+diary(workerDiary);
 end
 
 function [fun, usesPkg] = resolveTrainingFun(classif)

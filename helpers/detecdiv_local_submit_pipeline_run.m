@@ -5,6 +5,7 @@ function submission = detecdiv_local_submit_pipeline_run(runObj, project, pipeli
     ip.addParameter('CompletionCallback', [], @(x)isempty(x) || isa(x, 'function_handle'));
     ip.addParameter('EventCallback', [], @(x)isempty(x) || isa(x, 'function_handle'));
     ip.addParameter('TemplateSnapshotPath', '', @(x)ischar(x) || (isstring(x) && isscalar(x)));
+    ip.addParameter('FormatClassifierTraining', false, @(x)islogical(x) && isscalar(x));
     ip.addParameter('PoolSize', [], @(x)isempty(x) || ...
         (isnumeric(x) && isscalar(x) && isfinite(x) && x >= 0 && x==floor(x)));
     ip.parse(varargin{:});
@@ -51,6 +52,9 @@ function submission = detecdiv_local_submit_pipeline_run(runObj, project, pipeli
             'ConsolePath', consolePath, ...
             'SaveProject', true, ...
             'SaveProjectMode', 'shallowObj');
+        if opts.FormatClassifierTraining
+            payload.execution.format_classifier_training = true;
+        end
         if strlength(string(opts.TemplateSnapshotPath)) > 0
             payload.pipeline_ref.template_snapshot_json_path = char(opts.TemplateSnapshotPath);
         end

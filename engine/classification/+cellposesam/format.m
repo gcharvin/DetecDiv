@@ -42,11 +42,13 @@ frames = annotationManager.reviewedFramesForClassifier( ...
     classif, rois, 'Frames', frames);
 
 [output, skippedInputChannelRois, roiFrameSummary, maxTrainImages, ...
-    eligibleFrameCountBeforeCap] = formatPixelTrainingSetCPSAMInternal( ...
+    eligibleFrameCountBeforeCap, objectCount] = formatPixelTrainingSetCPSAMInternal( ...
     foldername, classif, rois, [], 'Frames', frames);
 
 out.status = "OK";
 out.metrics.outputCount = output;
+out.metrics.outputUnit = 'image-bank frames';
+out.metrics.objectCount = objectCount;
 out.metrics.checkedInputChannelRoiCount = numel(rois);
 out.metrics.skippedInputChannelRois = skippedInputChannelRois;
 out.metrics.requiredInputChannel = localChannelLabel(classif.channelName);
@@ -56,7 +58,7 @@ out.metrics.eligibleFrameCountBeforeCap = eligibleFrameCountBeforeCap;
 end
 
 function [output, skippedInputChannelRois, roiFrameSummary, ...
-        MaxTrainImages, eligibleFrameCountBeforeCap] = ...
+        MaxTrainImages, eligibleFrameCountBeforeCap, objectCount] = ...
         formatPixelTrainingSetCPSAMInternal( ...
         foldername, classif, trainrois, valrois, varargin)
 % formatPixelTrainingSetCPSAM  Build a Cellpose/CellposeSAM training set
@@ -84,6 +86,7 @@ function [output, skippedInputChannelRois, roiFrameSummary, ...
 %   output     : nombre de frames exportées (N)
 
 output = 0;
+objectCount = 0;
 skippedInputChannelRois = struct('roiIndex', {}, 'roiId', {}, ...
     'requiredChannel', {}, 'missingChannels', {}, 'availableChannels', {});
 summaryTemplate = struct( ...
@@ -688,6 +691,7 @@ for ii = 1:numel(all_rois)
                     instCounter = instCounter + 1;
                     writeIdx    = pixz & instMask == 0;
                     instMask(writeIdx) = instCounter;
+                    objectCount = objectCount + any(writeIdx(:));
                 end
             end
         end

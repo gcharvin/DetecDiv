@@ -157,14 +157,22 @@ classdef MaskWidget < handle
         function saveAll(obj)
             scope = obj.Progress.begin('Saving annotation edits...'); %#ok<NASGU>
             try
-                for k = 1:numel(obj.Drafts)
-                    if obj.Drafts{k}.Dirty, obj.assertEditable(obj.Drafts{k},false); end
-                end
-                for k = 1:numel(obj.Drafts)
-                    if obj.Drafts{k}.Dirty, obj.Drafts{k}.save(); obj.followSave(obj.Drafts{k}); end
-                end
+                obj.saveDrafts();
                 obj.Viewer.contourChanged(); obj.status('Annotation edits saved');
             catch err, obj.status(err.message);
+            end
+        end
+        function saveDrafts(obj,sources)
+            assert(isempty(obj.ResolveFigure) || ~isvalid(obj.ResolveFigure), ...
+                'detecdivui:AnnotationDraft','Finish the open annotation dialog before saving.');
+            drafts = obj.Drafts(cellfun(@(draft)draft.Dirty,obj.Drafts));
+            if nargin >= 2
+                drafts = drafts(cellfun(@(draft)any(arrayfun(@(source)isequal(source,draft.Source),sources)),drafts));
+            end
+            for k = 1:numel(drafts), obj.assertEditable(drafts{k},false); end
+            for k = 1:numel(drafts)
+                drafts{k}.save();
+                obj.followSave(drafts{k});
             end
         end
         function draft = current(obj)
@@ -204,10 +212,11 @@ classdef MaskWidget < handle
         function saved(obj,draft)
             obj.followSave(draft); obj.Viewer.contourChanged();
         end
-        function forgetCleanSource(obj,source)
+        function forgetCleanSource(obj,sources)
             keep = true(1,numel(obj.Drafts));
             for k = 1:numel(obj.Drafts)
-                if ~isequal(obj.Drafts{k}.Source,source), continue; end
+                draft = obj.Drafts{k};
+                if ~any(arrayfun(@(source)isequal(draft.Source,source),sources)), continue; end
                 assert(~obj.Drafts{k}.Dirty,'detecdivui:AnnotationDraft', ...
                     'Save or discard pending annotations before refreshing GT metadata.');
                 keep(k) = false;

@@ -654,8 +654,15 @@ classdef Viewer < handle
             obj.Classifiers.selectROI(classifier,index);
             obj.refreshView(index > 0);
         end
-        function ok = prepareClassifierSave(obj,classifier)
-            ok = obj.resolveClassifierEdits(classifier,detecdivui.Callback(obj.Classifiers,'save',classifier));
+        function prepareClassifierSave(obj,classifier)
+            if obj.hasMaskWidget(), obj.Masks.saveDrafts(classifier.roi); end
+        end
+        function refreshSavedClassifier(obj,classifier)
+            % classiSave rewrites ROI files and clears the in-memory image caches.
+            if obj.hasMaskWidget(), obj.Masks.forgetCleanSource(classifier.roi); end
+            if obj.ImageRequested && isequal(obj.Session.Classifier,classifier) && obj.Session.Zone > 0
+                obj.loadCurrentImage();
+            end
         end
         function ok = resolveClassifierEdits(obj,classifier,callback)
             ok = true;

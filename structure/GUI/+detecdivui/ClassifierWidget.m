@@ -28,7 +28,9 @@ classdef ClassifierWidget < handle
         ModeSource = []
         InitializeGT
         ReviewActions = gobjects(0)
+        RunActions = gobjects(0)
         ReviewDialog = []
+        TrainingDialogs = {}
     end
     methods
         function obj = ClassifierWidget(figure,viewer)
@@ -39,12 +41,14 @@ classdef ClassifierWidget < handle
             bar.ColumnWidth = {'1x','1x'}; bar.RowHeight = {28,28};
             bar.RowSpacing = 4;
             uibutton(bar,'Text','Open...','Tag','classifier-open','ButtonPushedFcn',@(~,~)viewer.openClassifier());
-            obj.Actions(1) = uibutton(bar,'Text','Save','Tag','classifier-save','ButtonPushedFcn',@(~,~)obj.save());
+            obj.Actions(1) = uibutton(bar,'Text','Save','Tag','classifier-save', ...
+                'Tooltip','Save this classifier, including pending ROI annotations', ...
+                'ButtonPushedFcn',@(~,~)obj.save());
             uibutton(bar,'Text','Refresh','Tag','classifier-refresh','ButtonPushedFcn',@(~,~)obj.refreshCurrent());
             obj.Actions(2) = uibutton(bar,'Text','Advanced...','Tag','classifier-advanced', ...
                 'Tooltip','Open the existing Classifier GUI for dataset preparation, training, validation and runtime export', ...
                 'ButtonPushedFcn',@(~,~)obj.openAdvanced());
-            dataset = uigridlayout(root,[4 1]); dataset.Padding = [0 0 0 0]; dataset.RowHeight = {28,28,'1x',28};
+            dataset = uigridlayout(root,[5 1]); dataset.Padding = [0 0 0 0]; dataset.RowHeight = {28,28,'1x',28,28};
             obj.Selector = uidropdown(dataset,'Items',{'—'},'ItemsData',0,'Enable','off', ...
                 'Tag','classifier-selector','Tooltip','Open classifiers','ValueChangedFcn',@(~,~)obj.selected());
             mode = uigridlayout(dataset,[1 2]); mode.Padding = [0 0 0 0]; mode.ColumnWidth = {'1x',130};
@@ -66,6 +70,13 @@ classdef ClassifierWidget < handle
             obj.ReviewActions(2) = uibutton(review,'Text','Validate GT','Tag','classifier-validate-gt', ...
                 'Tooltip','Validate saved ground truth and review coverage; successful validation sets Ready', ...
                 'ButtonPushedFcn',@(~,~)obj.reviewGroundTruth('validate'));
+            runs = uigridlayout(dataset,[1 2]); runs.Padding = [0 0 0 0];
+            obj.RunActions(1) = uibutton(runs,'Text','Train...','Tag','classifier-train', ...
+                'Tooltip','Open pipeline run settings for the Training set (Edit mode)', ...
+                'ButtonPushedFcn',@(~,~)obj.prepareRun('train'));
+            obj.RunActions(2) = uibutton(runs,'Text','Test...','Tag','classifier-test', ...
+                'Tooltip','Open pipeline run settings for the Test set (Edit mode)', ...
+                'ButtonPushedFcn',@(~,~)obj.prepareRun('validate'));
             obj.Name = uilabel(root,'Text','Classifier','FontWeight','bold','Interpreter','none');
             row = uigridlayout(root,[1 2]); row.Padding = [0 0 0 0]; row.ColumnWidth = {'1x',48};
             obj.Path = uitextarea(row,'Editable','off','Value',{'—'},'Tag','classifier-path');
@@ -129,12 +140,13 @@ classdef ClassifierWidget < handle
             obj.SelectedROI = index; obj.refresh();
             obj.parameters();
         end
-        function editor = editParameters(obj)
+        function editor = editParameters(obj,scope)
             editor = [];
             if isempty(obj.Current), return; end
             obj.assertEdit(obj.Current);
             if ~isempty(obj.Editor) && isvalid(obj.Editor), delete(obj.Editor); end
             source = obj.Current;
+            if nargin > 1, obj.Scope.Value = scope; obj.parameters(); end
             assert(isempty(obj.Advanced) || ~isvalid(obj.Advanced), ...
                 'detecdivui:ClassifierEditor','Close Advanced before editing parameters here.');
             if strcmp(obj.Scope.Value,'Properties')
@@ -292,15 +304,20 @@ classdef ClassifierWidget < handle
                 end
                 assert(isempty(obj.Advanced) || ~isvalid(obj.Advanced), ...
                     'detecdivui:ClassifierEditor','Close Advanced before saving from this widget.');
-                if ~obj.Viewer.prepareClassifierSave(obj.Current), return; end
-                scope = obj.Progress.begin('Saving classifier...'); %#ok<NASGU>
-                [folder,name] = obj.Current.getPath();
+                classifier = obj.Current;
+                active = detecdiv_local_run_lock('status',classifier.path);
+                assert(isempty(active),'detecdivui:ClassifierTrainingActive', ...
+                    'Wait for the active training run before saving this classifier.');
+                [folder,name] = classifier.getPath();
                 assert(isfolder(folder),'detecdivui:ClassifierPath','Classifier folder is unavailable.');
-                classiSave(obj.Current);
+                scope = obj.Progress.begin('Saving classifier and ROI edits...'); %#ok<NASGU>
+                obj.Viewer.prepareClassifierSave(classifier);
+                classiSave(classifier);
                 assert(isfile(fullfile(folder,[name '_classification.mat'])), ...
                     'detecdivui:ClassifierSave','The classifier file was not written.');
-                obj.refresh(); obj.Status.Text = 'Classifier saved';
-                obj.Viewer.rememberClassifier(fullfile(folder,[name '_classification.mat']),obj.Current);
+                obj.Viewer.refreshSavedClassifier(classifier);
+                obj.refresh(); obj.Status.Text = 'Classifier and ROI edits saved';
+                obj.Viewer.rememberClassifier(fullfile(folder,[name '_classification.mat']),classifier);
             catch err
                 obj.Status.Text = err.message; obj.Status.Tooltip = err.message;
             end
@@ -322,13 +339,89 @@ classdef ClassifierWidget < handle
                 obj.Status.Text = err.message; obj.Status.Tooltip = err.message;
             end
         end
+        function app = prepareRun(obj,intent,selection)
+            app = [];
+            try
+                intent = validatestring(intent,{'train','validate'});
+                source = obj.Current;
+                obj.assertEdit(source);
+                assert(isempty(obj.Editor) || ~isvalid(obj.Editor), ...
+                    'detecdivui:ClassifierEditor','Apply or close the parameter editor before preparing a run.');
+                obj.datasetRows();
+                [indices,subset] = obj.runIndices(intent);
+                assert(~isempty(indices),'detecdivui:ClassifierRun','Assign at least one ROI to the %s set.',subset);
+                if strcmp(intent,'train')
+                    if nargin < 3
+                        selection = struct('source',source,'indices',indices,'rois',source.roi(indices));
+                    end
+                    obj.requireTrainingSelection(selection);
+                    for k = 1:numel(obj.TrainingDialogs)
+                        dialog = obj.TrainingDialogs{k};
+                        if isvalid(dialog) && dialog.matches(source)
+                            dialog.show(selection);
+                            app = dialog;
+                            return;
+                        end
+                    end
+                    obj.TrainingDialogs = obj.TrainingDialogs(cellfun(@isvalid,obj.TrainingDialogs));
+                    app = detecdivui.ClassifierTrainingDialog(obj,selection);
+                    obj.TrainingDialogs{end+1} = app;
+                    return;
+                end
+                if nargin < 3
+                    selection = struct('source',source,'indices',indices,'rois',source.roi(indices));
+                    message = sprintf('%s · %d %s ROIs\n\nSave the current classifier snapshot and open run settings?', ...
+                        char(string(source.strid)),numel(indices),subset);
+                    answer = uiconfirm(obj.Figure,message,[subset ' Run'], ...
+                        'Options',{'Open Run Settings','Cancel'},'DefaultOption',1,'CancelOption',2);
+                    if strcmp(answer,'Cancel'), return; end
+                    app = obj.prepareRun(intent,selection);
+                    return;
+                end
+                assert(isequal(source,selection.source) && isequal(indices,selection.indices) && ...
+                    isequal(source.roi(indices),selection.rois),'detecdivui:ClassifierContext', ...
+                    'The classifier or ROI selection changed. Open run settings again.');
+                callback = detecdivui.Callback(obj,'prepareRun',intent,selection);
+                if ~obj.Viewer.resolveClassifierEdits(source,callback), return; end
+                activity = obj.Progress.begin('Preparing classifier run...'); %#ok<NASGU>
+                app = classifierOpenValidationPipeline(source,'Rois',indices);
+                app.MainTabGroup.SelectedTab = app.RunTab;
+                obj.annotationStatus([subset ' run settings opened']);
+            catch err
+                obj.annotationStatus(err.message);
+            end
+        end
+        function editTrainingSettings(obj,selection,scope)
+            obj.requireTrainingSelection(selection);
+            obj.editParameters(scope);
+        end
+        function [run,snapshot] = prepareTraining(obj,selection,target,runId)
+            obj.requireTrainingSelection(selection);
+            assert(isempty(obj.Editor) || ~isvalid(obj.Editor), ...
+                'detecdivui:ClassifierEditor','Apply or close the parameter editor before launching training.');
+            obj.Viewer.prepareClassifierSave(selection.source);
+            [run,snapshot] = classifierPrepareTrainingRun(selection.source,selection.indices,target,runId);
+        end
         function delete(obj)
+            for k = 1:numel(obj.TrainingDialogs)
+                dialog = obj.TrainingDialogs{k};
+                if isvalid(dialog), dialog.detach(); end
+            end
             if ~isempty(obj.Editor) && isvalid(obj.Editor), delete(obj.Editor); end
             if ~isempty(obj.ReviewDialog) && isvalid(obj.ReviewDialog), delete(obj.ReviewDialog); end
             % The legacy editor owns its save/close flow; never force-close it.
         end
     end
     methods (Access = private)
+        function requireTrainingSelection(obj,selection)
+            source = obj.Current;
+            obj.assertEdit(source);
+            obj.datasetRows();
+            indices = obj.runIndices('train');
+            assert(isequal(source,selection.source) && isequal(indices,selection.indices) && ...
+                isequal(source.roi(indices),selection.rois),'detecdivui:ClassifierContext', ...
+                'The classifier or ROI selection changed. Open training again.');
+        end
         function datasetRows(obj)
             c = obj.Current;
             if isempty(c)
@@ -456,6 +549,8 @@ classdef ClassifierWidget < handle
             obj.InitializeGT.Enable = matlab.lang.OnOffSwitchState(editable && obj.SelectedROI > 0);
             obj.ReviewActions(1).Enable = matlab.lang.OnOffSwitchState(available && obj.SelectedROI > 0);
             obj.ReviewActions(2).Enable = obj.InitializeGT.Enable;
+            obj.RunActions(1).Enable = matlab.lang.OnOffSwitchState(editable && ~isempty(obj.runIndices('train')));
+            obj.RunActions(2).Enable = matlab.lang.OnOffSwitchState(editable && ~isempty(obj.runIndices('validate')));
             if ~isempty(obj.ReviewDialog) && isvalid(obj.ReviewDialog), obj.ReviewDialog.refreshAccess(); end
             if ~available
                 obj.Parameters.Data = cell(0,2); return;
@@ -480,6 +575,15 @@ classdef ClassifierWidget < handle
             end
             obj.Parameters.Data = rows;
             obj.Status.Text = sprintf('%d ROIs | %d training',numel(obj.RoiIndices),numel(intersect(c.trainingset,obj.RoiIndices)));
+        end
+        function [indices,subset] = runIndices(obj,intent)
+            subset = 'Training';
+            if strcmp(intent,'validate'), subset = 'Test'; end
+            indices = [];
+            if isempty(obj.Current), return; end
+            rows = obj.ROIs.Data;
+            indices = reshape(cell2mat(rows(strcmp(rows(:,3),subset),1)),1,[]);
+            indices = indices(indices <= numel(obj.Current.roi));
         end
         function [params,field,keys] = values(obj)
             c = obj.Current;

@@ -121,8 +121,22 @@ image tab. It does not open Score or create GT while inspecting a missing asset.
 
 Successful validation does not reopen findings merely because advisory warnings
 remain. Finding collection is explicit or refreshed on demand after a saved
-change; moving the timeline never performs a full audit. Training/formatting,
-validation against a test dataset and runtime export remain in Advanced.
+change; moving the timeline never performs a full audit.
+
+## Training
+
+In **Edit**, **Train...** opens a launcher for the selected classifier and its
+training ROIs. Choose **Local** or **Hub** and open **Training Parameters** or
+**Training Bindings** if any settings need editing.
+
+**Format & Train** saves pending annotations for that classifier, then formats
+the reviewed training data in a local MATLAB worker. After successful
+formatting, it submits a classifier-scoped Pipeline Run to the selected target.
+The window shows formatter counts and streams logs and progress from both
+stages. A formatting error stops the launch. Hub execution requires a shared
+classifier folder mapped to the worker.
+
+**Test...** opens the existing validation runner for the explicit Test split.
 
 ## Verification
 

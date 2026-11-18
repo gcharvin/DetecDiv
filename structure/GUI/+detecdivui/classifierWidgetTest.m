@@ -39,10 +39,14 @@ projects = findall(v.widgetFigure('Projects'),'Tag','projects-browser');
 assert(isscalar(projects.Data.projects) && strcmp(projects.Data.projects{1}.name,'Real project'));
 assert(isempty(findall(projects,'Text','Classifiers')));
 rois = findall(v.widgetFigure('Classifier'),'Tag','classifier-rois');
+train = findall(v.widgetFigure('Classifier'),'Tag','classifier-train');
+test = findall(v.widgetFigure('Classifier'),'Tag','classifier-test');
 assert(strcmp(v.Classifiers.Mode,'Review') && ~any(rois.ColumnEditable));
+assert(strcmp(train.Enable,'off') && strcmp(test.Enable,'off'));
 rois.CellEditCallback(rois,struct('Indices',[2 3],'NewData','Training'));
 assert(isequal(c.trainingset,1));
 v.Classifiers.setMode('Edit');
+assert(strcmp(train.Enable,'on') && strcmp(test.Enable,'on'));
 assert(rois.ColumnEditable(3) && rois.ColumnEditable(4));
 assert(size(rois.Data,1)==2 && strcmp(rois.Data{1,3},'Training') && strcmp(rois.Data{2,3},'Test'));
 assert(isempty(findall(v.widgetFigure('Classifier'),'Tag','classifier-tree')));
@@ -59,6 +63,7 @@ tabs.SelectedTab = roi2; tabs.SelectionChangedFcn(tabs,[]);
 assert(rois.Selection(1) == 2);
 rois.CellEditCallback(rois,struct('Indices',[2 3],'NewData','Training'));
 assert(isequal(c.trainingset,[1 2]) && isequal(c.dataset.split.train,[1 2]));
+assert(strcmp(test.Enable,'off'));
 rois.CellEditCallback(rois,struct('Indices',[1 3],'NewData','Test'));
 assert(isequal(c.trainingset,2) && isequal(c.dataset.split.test,1));
 rois.CellEditCallback(rois,struct('Indices',[2 4],'NewData','1:2'));
@@ -96,6 +101,36 @@ v.Classifiers.save();
 saved = load(fullfile(c.path,[c.strid '_classification.mat']),'classiObj');
 assert(saved.classiObj.trainingParam.epochs == 25 && numel(saved.classiObj.roi) == 2);
 assert(isequal(saved.classiObj.trainingset,2) && isequal(trainingBounds.resolve(saved.classiObj,2),[1 2]));
+
+% Training has its own launcher and keeps the selected training split.
+c.classifierPkg = 'cellposesam'; c.classifyFun = 'cellposesam.classify';
+c.trainingFun = 'cellposesam.train'; c.channelName = {'Phase'};
+selection = struct('source',c,'indices',2,'rois',c.roi(2));
+app = v.Classifiers.prepareRun('train',selection);
+status = findall(v.widgetFigure('Classifier'),'Tag','classifier-status');
+assert(isa(app,'detecdivui.ClassifierTrainingDialog'),status.Text);
+closeRun = onCleanup(@()delete(app));
+target = findall(app.Figure,'Tag','classifier-training-target');
+assert(isequal(target.ItemsData,{'local','hub'}));
+assert(isequal(v.Classifiers.prepareRun('train',selection),app));
+assert(~isfolder(fullfile(c.path,'pipeline_runs')));
+assert(isequal(v.Session.Classifier,c) && v.Session.Zone == 2);
+clear closeRun;
+
+% The separate validation workflow still uses the existing runner.
+selection = struct('source',c,'indices',1,'rois',c.roi(1));
+app = v.Classifiers.prepareRun('validate',selection);
+assert(~isempty(app),status.Text);
+closeRun = onCleanup(@()delete(app));
+assert(strcmp(app.RuntimeSourceDropDown.Value,'classifier_rois'));
+assert(strcmp(string(app.RuntimeRoisEditField.Value),'1'));
+assert(app.MainTabGroup.SelectedTab == app.RunTab);
+assert(~app.viewerHasActiveRun());
+assert(isequal(v.Session.Classifier,c) && v.Session.Zone == 2);
+clear closeRun;
+assert(isempty(v.Classifiers.prepareRun('train',selection)));
+assert(contains(status.Text,'selection changed'));
+
 v.loadCurrentImage(); assert(isequal(c.roi(1).image,[]) && ~isempty(c.roi(2).image));
 % Return to a real project without exposing the transient classifier adapter.
 v.selectAgentLocation([1 0 0]);

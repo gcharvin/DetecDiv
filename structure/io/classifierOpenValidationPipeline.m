@@ -1,4 +1,4 @@
-function app = classifierOpenValidationPipeline(classiObj, varargin)
+function [app, roiIdx] = classifierOpenValidationPipeline(classiObj, varargin)
 % classifierOpenValidationPipeline  Open a pipeline2 validation run for a classifier.
 %
 % The classifier owns its imported ROIs, so this helper builds a one-node
@@ -36,7 +36,11 @@ if strcmp(opts.intent, 'validate')
     end
     roiIdx = compatibleIdx;
 end
-ensureClassifierSnapshot(classiObj);
+ensureClassifierSnapshot(classiObj, opts.prepareOnly);
+if opts.prepareOnly
+    app = pipeObj;
+    return;
+end
 
 runId = opts.runId;
 if isempty(runId)
@@ -86,6 +90,7 @@ opts.gpuPolicy = 'Auto';
 opts.outputPolicy = 'replace';
 opts.runId = '';
 opts.intent = 'validate';
+opts.prepareOnly = false;
 
 i = 1;
 while i <= numel(varargin)
@@ -119,6 +124,8 @@ while i <= numel(varargin)
             opts.gpuPolicy = char(string(value));
         case {'outputpolicy','existingpolicy'}
             opts.outputPolicy = char(string(value));
+        case 'prepareonly'
+            opts.prepareOnly = logical(value);
         case {'runid','runname'}
             opts.runId = char(string(value));
         case {'intent','operation','task','runtype'}
@@ -274,6 +281,17 @@ try
         privateKeys = unique(privateKeys,'stable');
         privateKeys = privateKeys(isfield(defaults,privateKeys));
         if ~isempty(privateKeys), defaults = rmfield(defaults,privateKeys); end
+        if opts.prepareOnly && strcmp(opts.intent,'train') && isfield(spec,'staticKeys')
+            training = classiObj.trainingParam;
+            if isstruct(training) && isscalar(training)
+                keys = intersect(fieldnames(defaults),cellstr(string(spec.staticKeys)),'stable');
+                for k = 1:numel(keys)
+                    if isfield(training,keys{k}) && ~isempty(training.(keys{k}))
+                        defaults.(keys{k}) = training.(keys{k});
+                    end
+                end
+            end
+        end
         params = mergeStructDefaults(params, defaults);
     end
 catch
@@ -295,7 +313,7 @@ params = classifierApplyPipelineInputBindings( ...
     params, classiObj, contract, opts.intent, opts.channels);
 end
 
-function ensureClassifierSnapshot(classiObj)
+function ensureClassifierSnapshot(classiObj, saveSidecars)
 target = fullfile(classiObj.path, [classiObj.strid '_classification.mat']);
 try
     % Pipeline runs execute in a separate MATLAB worker.  ROI handles cannot
@@ -315,8 +333,12 @@ try
         rois(i).data = dataseries;
     end
     restoreCaches = onCleanup(@() restoreClassifierRoiCaches(rois, imageCache, dataCache));
-    classiObj.syncDatasetFromLegacy();
-    save(target, 'classiObj');
+    if saveSidecars
+        classiSave(classiObj, 'SaveROIs',false);
+    else
+        classiObj.syncDatasetFromLegacy();
+        save(target, 'classiObj');
+    end
     clear restoreCaches;
 catch ME
     error('classifierOpenValidationPipeline:ClassifierSaveFailed', ...

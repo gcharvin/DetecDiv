@@ -1,8 +1,13 @@
-function classiSave(classiObj)
+function classiSave(classiObj, varargin)
 % classiSave  Sauvegarde un objet classification (classiObj)
 % - Sauvegarde toutes les ROI associées (en silencieux)
 % - Affiche un résumé (#ROIs sauvegardées)
 % - Sauvegarde l'objet classiObj lui-même sur disque
+
+    % SaveROIs=false publishes metadata for a worker after ROI edits are committed.
+    ip = inputParser;
+    addParameter(ip,'SaveROIs',true,@(x)islogical(x) && isscalar(x));
+    parse(ip,varargin{:});
 
     % Récupérer chemin et nom de base pour l'export
     [path, file] = classiObj.getPath;
@@ -28,38 +33,40 @@ function classiSave(classiObj)
     fprintf('   #ROI(s)      : %d\n', nRoiTotal);
     fprintf('--------------------------------------------\n');
 
-    % ===== SAUVEGARDE DES ROI =====
-    nRoiActuallySaved = 0;
+    if ip.Results.SaveROIs
+        % ===== SAUVEGARDE DES ROI =====
+        nRoiActuallySaved = 0;
 
-    for j = 1:nRoiTotal
+        for j = 1:nRoiTotal
 
-        thisROI = classiObj.roi(j);
+            thisROI = classiObj.roi(j);
 
-        % skip ROI invalides / vides
-        if isempty(thisROI) || ~isprop(thisROI,'id') || isempty(thisROI.id)
-            continue;
+            % skip ROI invalides / vides
+            if isempty(thisROI) || ~isprop(thisROI,'id') || isempty(thisROI.id)
+                continue;
+            end
+
+            % on essaye la nouvelle API silencieuse [didSave = save([],false)]
+            try
+                didSave = thisROI.save([], false);
+            catch
+                % rétrocompat si ancienne signature sans verbose/output
+                thisROI.save();
+                didSave = true;
+            end
+
+            if didSave
+                nRoiActuallySaved = nRoiActuallySaved + 1;
+            end
+
+            % libère la mémoire image associée à la ROI après sauvegarde
+            thisROI.clear;
         end
 
-        % on essaye la nouvelle API silencieuse [didSave = save([],false)]
-        try
-            didSave = thisROI.save([], false);
-        catch
-            % rétrocompat si ancienne signature sans verbose/output
-            thisROI.save();
-            didSave = true;
-        end
-
-        if didSave
-            nRoiActuallySaved = nRoiActuallySaved + 1;
-        end
-
-        % libère la mémoire image associée à la ROI après sauvegarde
-        thisROI.clear;
+        % petit résumé global pour cette classification
+        fprintf(' Classification "%s": saved %d/%d ROI(s).\n', ...
+                classiName, nRoiActuallySaved, nRoiTotal);
     end
-
-    % petit résumé global pour cette classification
-    fprintf(' Classification "%s": saved %d/%d ROI(s).\n', ...
-            classiName, nRoiActuallySaved, nRoiTotal);
 
     % ===== LOG / SAUVEGARDE DE L'OBJET LUI-MÊME =====
     % noter dans le journal interne
