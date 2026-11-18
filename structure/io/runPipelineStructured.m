@@ -2034,11 +2034,15 @@ function ctx = executeClassifierNode(node, ctx)
     p = pipelineApplyPythonBackendToNodeParams(p, pkgName, ctx);
     intent = classifierRunIntent(ctx, p);
     refClassi = resolveClassifierReference(node, p, ctx);
-    clsObj = classi('', 'pipeline_classifier', randi(1e9), 'InitTraining', false);
+    clsObj = classi(pwd, 'pipeline_classifier', randi(1e9), 'CreateFolder',false);
     clsObj.strid = char(string(node.id));
 
     if ~isempty(refClassi)
         clsObj = applyClassifierReference(clsObj, refClassi);
+        if ~isempty(refClassi.datasetFile)
+            clsObj.bounds = refClassi.bounds;
+            clsObj.roi = refClassi.roi;
+        end
     end
     if isfield(p,'modulePath') && ~isempty(p.modulePath)
         refInfoForPath = resolveNodeModuleReference(node, p, 'classifier', ctx);
@@ -2237,7 +2241,7 @@ end
 
 refInfo = resolveNodeModuleReference(node, p, 'classifier', ctx);
 if ~isempty(refInfo)
-    refClassi = loadClassifierReferenceFromPath(refInfo);
+    refClassi = loadClassifierReferenceFromPath(refInfo,ctx);
     if ~isempty(refClassi)
         return;
     end
@@ -2261,7 +2265,7 @@ end
 function clsObj = applyClassifierReference(clsObj, refClassi)
 props = {'path','strid','description','category','channel','channelName','channelName2', ...
     'classes','classifyFun','trainingFun','classifierPkg','outputType','outputFun','outputArg', ...
-    'trainingParam','executionParam','runProfiles'};
+    'trainingParam','executionParam','runProfiles','datasetFile','datasetAnnotationSpec'};
 for i = 1:numel(props)
     name = props{i};
     try
@@ -2483,10 +2487,14 @@ for i = 1:numel(props)
 end
 end
 
-function refClassi = loadClassifierReferenceFromPath(p)
+function refClassi = loadClassifierReferenceFromPath(p,ctx)
 refClassi = [];
 snap = resolveModuleSnapshotPath(p, 'classifier');
 if isempty(snap) || exist(snap, 'file') ~= 2
+    return;
+end
+if endsWith(snap,'.json','IgnoreCase',true)
+    refClassi = classifierModule.load(snap,ctx);
     return;
 end
 try
@@ -2524,7 +2532,8 @@ if isempty(sid)
 end
 switch lower(char(string(kind)))
     case 'classifier'
-        snap = fullfile(base, [sid '_classification.mat']);
+        snap = fullfile(base,'classifier.json');
+        if ~isfile(snap), snap = fullfile(base,[sid '_classification.mat']); end
     case 'processor'
         snap = fullfile(base, [sid '_processor.mat']);
 end

@@ -387,20 +387,21 @@ classdef ClassifierWidget < handle
             try
                 intent = validatestring(intent,{'train','validate'});
                 source = obj.Current;
-                obj.assertDatasetEdit(source);
+                obj.assertEdit(source);
                 assert(isempty(obj.Editor) || ~isvalid(obj.Editor), ...
                     'detecdivui:ClassifierEditor','Apply or close the parameter editor before preparing a run.');
                 obj.datasetRows();
                 [indices,subset] = obj.runIndices(intent);
                 assert(~isempty(indices),'detecdivui:ClassifierRun','Assign at least one ROI to the %s set.',subset);
-                if strcmp(intent,'train')
+                if strcmp(intent,'train') || ~isempty(source.datasetFile)
                     if nargin < 3
                         selection = struct('source',source,'indices',indices,'rois',source.roi(indices));
                     end
+                    selection.intent = intent;
                     obj.requireTrainingSelection(selection);
                     for k = 1:numel(obj.TrainingDialogs)
                         dialog = obj.TrainingDialogs{k};
-                        if isvalid(dialog) && dialog.matches(source)
+                        if isvalid(dialog) && dialog.matches(source,intent)
                             dialog.show(selection);
                             app = dialog;
                             return;
@@ -443,7 +444,7 @@ classdef ClassifierWidget < handle
             assert(isempty(obj.Editor) || ~isvalid(obj.Editor), ...
                 'detecdivui:ClassifierEditor','Apply or close the parameter editor before launching training.');
             obj.Viewer.prepareClassifierSave(selection.source);
-            [run,snapshot] = classifierPrepareTrainingRun(selection.source,selection.indices,target,runId);
+            [run,snapshot] = classifierPrepareTrainingRun(selection.source,selection.indices,target,runId,selection.intent);
         end
         function delete(obj)
             for k = 1:numel(obj.TrainingDialogs)
@@ -458,9 +459,9 @@ classdef ClassifierWidget < handle
     methods (Access = private)
         function requireTrainingSelection(obj,selection)
             source = obj.Current;
-            obj.assertDatasetEdit(source);
+            obj.assertEdit(source);
             obj.datasetRows();
-            indices = obj.runIndices('train');
+            indices = obj.runIndices(selection.intent);
             assert(isequal(source,selection.source) && isequal(indices,selection.indices) && ...
                 isequal(source.roi(indices),selection.rois),'detecdivui:ClassifierContext', ...
                 'The classifier or ROI selection changed. Open training again.');
@@ -596,8 +597,8 @@ classdef ClassifierWidget < handle
             obj.InitializeGT.Enable = matlab.lang.OnOffSwitchState(datasetEditable && obj.SelectedROI > 0);
             obj.ReviewActions(1).Enable = matlab.lang.OnOffSwitchState(available && obj.SelectedROI > 0);
             obj.ReviewActions(2).Enable = obj.InitializeGT.Enable;
-            obj.RunActions(1).Enable = matlab.lang.OnOffSwitchState(datasetEditable && ~isempty(obj.runIndices('train')));
-            obj.RunActions(2).Enable = matlab.lang.OnOffSwitchState(datasetEditable && ~isempty(obj.runIndices('validate')));
+            obj.RunActions(1).Enable = matlab.lang.OnOffSwitchState(editable && ~isempty(obj.runIndices('train')));
+            obj.RunActions(2).Enable = matlab.lang.OnOffSwitchState(editable && ~isempty(obj.runIndices('validate')));
             obj.RunActions(3).Enable = matlab.lang.OnOffSwitchState(available);
             if ~isempty(obj.ReviewDialog) && isvalid(obj.ReviewDialog), obj.ReviewDialog.refreshAccess(); end
             if ~available

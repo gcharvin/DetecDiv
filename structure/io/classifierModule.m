@@ -44,11 +44,12 @@ classdef classifierModule
             end
         end
 
-        function c = load(file)
+        function c = load(file,ctx)
+            if nargin < 2, ctx = struct(); end
             file = absolutePath(file);
             folder = fileparts(file);
             module = readFile(file,'detecdiv.classifier.v1');
-            datasetFile = resolvePath(folder,module.dataset);
+            datasetFile = resolvePath(folder,module.dataset,ctx);
             dataset = readFile(datasetFile,'detecdiv.classifier_dataset.v1');
             c = classi(folder,'',[],'CreateFolder',false);
             c.strid = module.id;
@@ -74,7 +75,8 @@ classdef classifierModule
                 item = dataset.rois(k);
                 data = decodeValue(item.metadata);
                 r = roi(item.id,data.value);
-                r.path = resolvePath(fileparts(datasetFile),item.folder);
+                r.path = resolvePath(fileparts(datasetFile),item.folder,ctx);
+                r.linkedReadOnly = true;
                 r.display = data.display;
                 r.channelid = data.channelid;
                 r.extraction = data.extraction;
@@ -162,14 +164,14 @@ end
 path = strrep(path,'\','/');
 end
 
-function path = resolvePath(folder,reference)
+function path = resolvePath(folder,reference,ctx)
 reference = char(reference);
 if startsWith(reference,'/') || java.io.File(reference).isAbsolute() || ...
         ~isempty(regexp(reference,'^[A-Za-z]:[/\\]','once'))
     if isfolder(reference) || isfile(reference)
         path = reference;
     else
-        [path,~,~] = detecdiv_paths_map_module_path(reference,struct(),'local');
+        [path,~,~] = detecdiv_paths_map_module_path(reference,ctx,'local');
     end
 else
     path = absolutePath(fullfile(folder,reference));

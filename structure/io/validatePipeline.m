@@ -2019,7 +2019,7 @@ function [errors, warnings, artifactReport] = classifierArtifactIssues(node, ctx
     artifactReport.snapshotPath = snapPath;
     if isempty(snapPath) || exist(snapPath, 'file') ~= 2
         msg = classifierRelinkMessage(nodeId, configuredPath, targetLabel, ...
-            sprintf('Linked classifier snapshot is missing under "%s" (expected %s_classification.mat).', modulePath, moduleId));
+            sprintf('Linked classifier definition is missing under "%s" (expected classifier.json or %s_classification.mat).', modulePath, moduleId));
         if requiresLocalArtifacts
             errors{end+1} = msg;
         else
@@ -2889,7 +2889,7 @@ end
 
 function snapPath = classifierSnapshotPath(modulePath, moduleId)
     snapPath = '';
-    candidates = {};
+    candidates = {fullfile(modulePath,'classifier.json')};
     if ~isempty(moduleId)
         candidates{end+1} = fullfile(modulePath, [moduleId '_classification.mat']); %#ok<AGROW>
     end

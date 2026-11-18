@@ -31,6 +31,13 @@ function [job, runObj] = detecdiv_hub_submit_pipeline_run(runObj, shallowObj, va
             opts.writeScope = 'classifier_update';
         end
         ref = localRunStage('resolve classifier-scoped run reference', @() localClassifierRunRef(runObj, opts.hub));
+        if isempty(opts.codeCommit) && isfile(fullfile(ref.local_classifier_path,'classifier.json'))
+            repo = fileparts(fileparts(mfilename('fullpath')));
+            [status,commit] = system(sprintf('git -C "%s" rev-parse HEAD',repo));
+            if status == 0 && ~isempty(regexp(strtrim(commit),'^[a-f0-9]{40}$','once'))
+                opts.codeCommit = strtrim(commit);
+            end
+        end
     else
         ref = localRunStage('resolve hub project reference', @() detecdiv_hub_project_ref(shallowObj, opts.hub));
         if isempty(ref.project_id)
@@ -405,6 +412,15 @@ function ref = localClassifierRunRef(runObj, hub)
     ref.local_classifier_path = classiPath;
     ref.classifier_path = serverClassiPath;
     ref.classifier_id = classiId;
+    file = fullfile(classiPath,'classifier.json');
+    if isfile(file)
+        classifier = classifierModule.load(file);
+        localAssertLinkedPathServerVisible(classifier.datasetFile,'classifier dataset',ref,hub);
+        folders = unique({classifier.roi.path});
+        for k = 1:numel(folders)
+            localAssertLinkedPathServerVisible(folders{k},'linked ROI folder',ref,hub);
+        end
+    end
 end
 
 function classiPath = localClassifierPathFromRun(runObj)
@@ -553,7 +569,7 @@ function opts = localParse(varargin)
             case 'codecommit'
                 opts.codeCommit=char(string(value));
                 assert(isempty(opts.codeCommit)||~isempty(regexp(opts.codeCommit,'^[a-fA-F0-9]{40}$','once')), ...
-                    'detecdiv_hub_submit_pipeline_run:CodeCommit','Use an exact full Git SHA for a renderer release.');
+                    'detecdiv_hub_submit_pipeline_run:CodeCommit','Use an exact full Git SHA for the worker code release.');
             case 'saveproject'
                 opts.saveProject = logical(value);
             case 'writescope'
@@ -856,6 +872,9 @@ function runRequest = localBindBundledClassifierSnapshot(runObj, runRequest, ref
     if isempty(classifierId) || isempty(runPath)
         return;
     end
+    if isfile(fullfile(localText(localGetField(ref,'local_classifier_path','')),'classifier.json'))
+        return;
+    end
     classifierBundlePath = fullfile(runPath, 'hub_pipeline_bundle', ...
         'assets', 'classification', classifierId);
     if exist(classifierBundlePath, 'dir') ~= 7 || ...
@@ -1031,6 +1050,10 @@ function bundleRef = localExportRunPipelineBundle(runObj, ref, hub, shallowObj)
     runPath = char(string(runObj.path));
     if isempty(runPath)
         return;
+    end
+    if isfile(fullfile(localText(localGetField(ref,'local_classifier_path','')),'classifier.json'))
+        error('detecdiv:LinkedClassifierPipelinePath', ...
+            'A linked classifier needs a run pipeline snapshot on the shared filesystem.');
     end
     bundlePath = fullfile(runPath, 'hub_pipeline_bundle');
     manifestPath = fullfile(bundlePath, 'export_manifest.json');

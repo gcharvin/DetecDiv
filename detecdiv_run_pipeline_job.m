@@ -89,6 +89,10 @@ function result = detecdiv_run_pipeline_job(jobInput)
         ctx.run.runId = runId;
 
         runObj = localEnsureRunObject(shallowObj, pipeObj, ctx, payload, runId);
+        if classifierScopedRun && isfield(ctx.store.classifierScoped,'linked') && ...
+                ctx.store.classifierScoped.linked && strcmpi(localGetText(ctx,{'run','intent'},''),'validate')
+            ctx.io.linkedClassifierResults = fullfile(runObj.path,'predictions');
+        end
         runObj.status = 'running';
         runObj.ctx = localRunContextForSave(ctx,payload,runObj.status);
         pipelineRunSave(runObj);
@@ -672,11 +676,19 @@ function ctx = localAttachClassifierScopedRuntime(ctx, pipeObj, payload)
     end
     ctx.roiList = rois;
     ctx.rois = rois;
+    if ~isempty(classiObj.datasetFile)
+        contract = pipelineNodeContract(pipeObj.nodes(1));
+        if contract.requirements.roi.dataSeries || any(strcmp({contract.in.name},'dataSeries'))
+            catalog = classifierBinding.catalog(classiObj,'RoiIndices',idx);
+            ctx.dataSeriesNames = unique({catalog.seriesVariables.group},'stable');
+        end
+    end
     if ~isfield(ctx, 'store') || ~isstruct(ctx.store)
         ctx.store = struct();
     end
     ctx.store.classifierScoped = struct( ...
         'snapshot', snapPath, ...
+        'linked', ~isempty(classiObj.datasetFile), ...
         'classifierPath', classiObj.path, ...
         'roiCount', numel(rois));
     if ~isfield(ctx, 'run') || ~isstruct(ctx.run)
@@ -697,6 +709,10 @@ function [classiObj, snapPath] = localLoadClassifierForScopedRun(pipeObj, ctx, p
         snapPath = localClassifierSnapshotPath(modulePath, refs(i).moduleId);
         if isempty(snapPath) || exist(snapPath, 'file') ~= 2
             continue;
+        end
+        if strcmpi(snapPath,fullfile(modulePath,'classifier.json'))
+            classiObj = classifierModule.load(snapPath,ctx);
+            return;
         end
         try
             [classiObj, ~] = classiLoad(snapPath);
@@ -833,7 +849,7 @@ function snapPath = localClassifierSnapshotPath(modulePath, moduleId)
     if isempty(moduleId)
         moduleId = localPathLeaf(modulePath);
     end
-    candidates = {};
+    candidates = {fullfile(modulePath,'classifier.json')};
     if ~isempty(moduleId)
         candidates{end+1} = fullfile(modulePath, [moduleId '_classification.mat']); %#ok<AGROW>
     end
@@ -1517,6 +1533,15 @@ function artifacts = localBuildArtifacts(runJsonPath, ctx)
     % Exporter nodes may create files that are neither a pipeline log nor
     % part of the project.  Preserve their declared artifacts in the Hub
     % response so clients can retrieve a movie or sequence PDF directly.
+    predictionFolder = localGetText(ctx,{'io','linkedClassifierResults'},'');
+    if ~isempty(predictionFolder) && isfolder(predictionFolder)
+        predictions = dir(predictionFolder);
+        predictions([predictions.isdir]) = [];
+        for k = 1:numel(predictions)
+            artifacts(end+1) = struct('kind','classifier_prediction', ...
+                'path',fullfile(predictionFolder,predictions(k).name)); %#ok<AGROW>
+        end
+    end
     produced = localGetField(ctx, 'artifacts', struct('kind', {}, 'path', {}));
     if ~isstruct(produced)
         return;

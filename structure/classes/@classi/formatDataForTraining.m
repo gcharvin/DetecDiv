@@ -2,8 +2,6 @@ function output = formatDataForTraining(classif, varargin)
 % Saves user annotated data to disk - works for Image, Pixel, and LSTM
 % classification
 
-assert(isempty(classif.datasetFile),'classifierModule:Execution', ...
-    'Formatting a linked ROI dataset for training is not yet available.');
 output   = [];
 Frames   = [];
 Keep     = 0;     % 0: purge le dossier cible | 1: garde le contenu

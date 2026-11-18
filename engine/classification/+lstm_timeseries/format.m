@@ -29,7 +29,8 @@ for k=[rois(:)' val(:)']
     spec=annotationManager.specForClassifier(classif);
     validation=annotationManager.validate(r,spec,'RequireReviewed',true,'AllowPartial',true,'ReviewFrames',selected);
     assert(validation.valid,'lstm_timeseries:InvalidGT','ROI %s: %s',r.id,strjoin(cellstr(validation.errors),' '));
-    i=find(strcmp({r.data.groupid},classif.strid),1);
+    group = spec.components(1).groundTruth.groupId;
+    i=find(strcmp({r.data.groupid},group),1);
     assert(~isempty(i),'lstm_timeseries:MissingGT','ROI %s has no state annotations.',r.id);
     t=r.data(i).data;
     assert(ismember('labels_training',t.Properties.VariableNames),'lstm_timeseries:MissingGT','Missing labels_training.');

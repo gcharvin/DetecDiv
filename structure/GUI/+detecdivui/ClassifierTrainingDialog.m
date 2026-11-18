@@ -1,5 +1,5 @@
 classdef ClassifierTrainingDialog < handle
-    % Prepare training data and monitor the classifier-scoped Pipeline Run.
+    % Configure and monitor a classifier-scoped training or test run.
     properties (SetAccess = private)
         Figure
     end
@@ -22,34 +22,42 @@ classdef ClassifierTrainingDialog < handle
         function obj = ClassifierTrainingDialog(owner,selection)
             obj.Owner = owner;
             obj.Selection = selection;
-            obj.Figure = uifigure('Name','Classifier Training','Position',[180 160 650 470], ...
+            testing = strcmp(selection.intent,'validate');
+            title = 'Training'; if testing, title = 'Test'; end
+            obj.Figure = uifigure('Name',['Classifier ' title],'Position',[180 160 650 470], ...
                 'Tag','classifier-training-dialog','CloseRequestFcn',@(~,~)obj.close());
             root = uigridlayout(obj.Figure,[5 1],'RowHeight',{24,28,28,24,'1x'});
             obj.Heading = uilabel(root,'Interpreter','none','FontWeight','bold');
             row = uigridlayout(root,[1 4],'Padding',[0 0 0 0], ...
                 'ColumnWidth',{108,'1x',145,135});
-            uilabel(row,'Text','Train on');
+            uilabel(row,'Text',[title ' on']);
+            scope = 'Training'; if testing, scope = 'Inference'; end
             obj.Target = uidropdown(row,'Items',{'Local','Hub'},'ItemsData',{'local','hub'}, ...
                 'Value',classifierDefaultExecutionTarget(selection.source.path),'Tag','classifier-training-target');
-            obj.Parameters = uibutton(row,'Text','Training Parameters...', ...
-                'ButtonPushedFcn',@(~,~)obj.edit('Training Parameters'));
-            obj.Bindings = uibutton(row,'Text','Training Bindings...', ...
-                'ButtonPushedFcn',@(~,~)obj.edit('Training Bindings'));
+            obj.Parameters = uibutton(row,'Text',[scope ' Parameters...'], ...
+                'ButtonPushedFcn',@(~,~)obj.edit([scope ' Parameters']));
+            obj.Bindings = uibutton(row,'Text',[scope ' Bindings...'], ...
+                'ButtonPushedFcn',@(~,~)obj.edit([scope ' Bindings']));
             obj.Start = uibutton(root,'Text','Format & Train','Tag','classifier-training-start', ...
                 'Tooltip','Rebuild the training dataset locally, then launch training on the selected target.', ...
                 'ButtonPushedFcn',@(~,~)obj.start());
+            if testing
+                obj.Start.Text = 'Run Test';
+                obj.Start.Tooltip = 'Run inference on the test set and save predictions in the run folder.';
+            end
             obj.Summary = uilabel(root,'Text','','Interpreter','none','Tag','classifier-training-summary');
             panel = uipanel(root,'Title','Monitor');
             obj.Monitor = detecdivui.RunMonitor(panel);
             obj.show(selection);
         end
-        function yes = matches(obj,source)
-            yes = isequal(obj.Selection.source,source);
+        function yes = matches(obj,source,intent)
+            yes = isequal(obj.Selection.source,source) && strcmp(obj.Selection.intent,intent);
         end
         function show(obj,selection)
             if isempty(obj.Phase), obj.Selection = selection; end
-            obj.Heading.Text = sprintf('%s / %d training ROI(s)', ...
-                char(string(obj.Selection.source.strid)),numel(obj.Selection.indices));
+            subset = 'training'; if strcmp(obj.Selection.intent,'validate'), subset = 'test'; end
+            obj.Heading.Text = sprintf('%s / %d %s ROI(s)', ...
+                char(string(obj.Selection.source.strid)),numel(obj.Selection.indices),subset);
             obj.Figure.Visible = 'on';
             figure(obj.Figure);
         end
@@ -97,10 +105,15 @@ classdef ClassifierTrainingDialog < handle
                         'detecdiv:ClassifierTrainingHubPath', ...
                         'Hub requires a shared classifier folder mapped to the worker. Choose Local or update the Hub path mapping.');
                 end
-                runId = ['train_' char(string(classifier.strid)) '_' char(datetime('now','Format','yyyyMMdd_HHmmssSSS'))];
+                intent = obj.Selection.intent;
+                runId = [intent '_' char(string(classifier.strid)) '_' char(datetime('now','Format','yyyyMMdd_HHmmssSSS'))];
                 obj.Lock = detecdiv_local_run_lock('acquire',classifier.path,runId);
                 [run,snapshot] = obj.Owner.prepareTraining(obj.Selection,target,runId);
                 obj.Entry = obj.Monitor.begin(char(string(classifier.strid)),run,target);
+                if strcmp(intent,'validate')
+                    obj.submit(run,snapshot,target,hub,'');
+                    return;
+                end
                 obj.Monitor.stage(obj.Entry,'Formatting','Formatting the training dataset locally.');
                 obj.showStatus('Formatting reviewed training frames...');
                 formatRun = pipelineRun('',runId,1);
@@ -131,8 +144,11 @@ classdef ClassifierTrainingDialog < handle
             end
             message = obj.summaryText(result.summary);
             obj.showStatus(message);
-            obj.Phase = 'training';
-            obj.Monitor.stage(obj.Entry,'Submitting',[message newline 'Submitting training to ' target '.']);
+            obj.submit(run,snapshot,target,hub,message);
+        end
+        function submit(obj,run,snapshot,target,hub,message)
+            obj.Phase = 'execution';
+            obj.Monitor.stage(obj.Entry,'Submitting',strtrim([message newline 'Submitting to ' target '.']));
             try
                 if strcmp(target,'hub')
                     [job,run] = detecdiv_hub_submit_pipeline_run(run,[],'Hub',hub);
@@ -140,7 +156,7 @@ classdef ClassifierTrainingDialog < handle
                 else
                     obj.Submission = detecdiv_local_submit_pipeline_run(run,[],snapshot, ...
                         'TemplateSnapshotPath',snapshot, ...
-                        'EventCallback',@(event)obj.event('training',event), ...
+                        'EventCallback',@(event)obj.event('execution',event), ...
                         'CompletionCallback',@(result,~,~)obj.finish(result.status,result.error));
                     obj.Monitor.queued(obj.Entry);
                 end

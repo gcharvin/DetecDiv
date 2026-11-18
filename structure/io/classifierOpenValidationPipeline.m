@@ -8,8 +8,6 @@ function [app, roiIdx] = classifierOpenValidationPipeline(classiObj, varargin)
 opts = parseOptions(varargin{:});
 opts.intent = normalizeIntent(opts.intent);
 validateClassifierObject(classiObj);
-assert(isempty(classiObj.datasetFile),'classifierModule:Execution', ...
-    'Training and testing with a linked ROI dataset are not yet available.');
 if isempty(opts.executionTarget)
     opts.executionTarget = classifierDefaultExecutionTarget(classiObj.path);
 end
@@ -316,6 +314,10 @@ params = classifierApplyPipelineInputBindings( ...
 end
 
 function ensureClassifierSnapshot(classiObj, saveSidecars)
+if ~isempty(classiObj.datasetFile)
+    classiSave(classiObj,'SaveROIs',false);
+    return;
+end
 target = fullfile(classiObj.path, [classiObj.strid '_classification.mat']);
 try
     % Pipeline runs execute in a separate MATLAB worker.  ROI handles cannot

@@ -1,6 +1,8 @@
 function didSave = save(obj, option, verbose)
 % didSave = save(obj, option, verbose)
 
+assert(~obj.linkedReadOnly,'roi:LinkedReadOnly','Cannot save directly to linked ROI %s.',obj.id);
+
 % ---- Normalize inputs ----
 if nargin < 2, option  = [];   end
 if nargin < 3, verbose = [];   end

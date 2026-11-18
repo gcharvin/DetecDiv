@@ -276,7 +276,8 @@ if UndersampleMajority < 1 && (UseHDF5 || WriteTiffImages) && strcmp(category,'L
         end
 
         % Filtre par groupid
-        mask = arrayfun(@(s) strcmp(s.groupid, classif.strid), roiSeries);
+        spec = annotationManager.specForClassifier(classif);
+        mask = arrayfun(@(s) strcmp(s.groupid, spec.classifierId), roiSeries);
         roiSeriesSel = roiSeries(mask);
         if isempty(roiSeriesSel)
             continue;
@@ -424,7 +425,8 @@ for i = 1:numel(rois_sel)
     end
 
     % Filtre par groupid
-    mask = arrayfun(@(s) strcmp(s.groupid, classif.strid), roiSeries);
+    spec = annotationManager.specForClassifier(classif);
+    mask = arrayfun(@(s) strcmp(s.groupid, spec.classifierId), roiSeries);
     roiSeriesSel = roiSeries(mask);
 
     if isempty(roiSeriesSel)

@@ -117,6 +117,8 @@ framesSpec = p.Results.Frames;
 % -------------------------------------------------------------------------
 
 base = classif.path;  % dossier de la classif
+annotationSpec = annotationManager.specForClassifier(classif);
+groundTruthId = annotationSpec.classifierId;
 fnameBase    = sprintf('%s_framebank.h5', classif.strid);
 framebankPath = fullfile(base, fnameBase);  % pourra devenir *_framebank_001.h5, etc.
 
@@ -286,7 +288,7 @@ for ii = 1:numel(all_rois)
         instCounter = uint16(0);
 
         for kk = 1:numel(classif.classes)
-            chName = [classif.strid '_' classif.classes{kk}];
+            chName = [groundTruthId '_' classif.classes{kk}];
             cc     = cltmp(roi_id).findChannelID(chName);
             if isempty(cc), continue; end
 
@@ -676,7 +678,7 @@ for ii = 1:numel(all_rois)
         instCounter = uint16(0);
 
         for kk = 1:numel(classif.classes)
-            chName = [classif.strid '_' classif.classes{kk}];
+            chName = [groundTruthId '_' classif.classes{kk}];
             cc     = cltmp(roi_id).findChannelID(chName);
             if isempty(cc), continue; end
 

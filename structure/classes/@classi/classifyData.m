@@ -450,7 +450,7 @@ for i = 1:numel(roiobj)
                 disp(['Classified ' num2str(roiobj(i).id)]);
             end
 
-            ROIManagement(roiobj(i),data,image, outputName, classiobj, cachePolicy, hadImageInMemory, hadDataInMemory, saveMode)
+            ROIManagement(roiobj(i),data,image, outputName, classiobj, cachePolicy, hadImageInMemory, hadDataInMemory, saveMode, ctxBase)
         end
         updateClassifyProgress(ctxBase, p, i, numel(roiobj), 'Classified');
     end
@@ -494,7 +494,7 @@ if para
             end
         else
             [idx, data, image] = fetchNext(logparf(i));
-            ROIManagement(roiobj(idx),data,image, outputName, classiobj, cachePolicy, hadImageByIdx(idx), hadDataByIdx(idx));
+            ROIManagement(roiobj(idx),data,image, outputName, classiobj, cachePolicy, hadImageByIdx(idx), hadDataByIdx(idx), 'immediate', ctxBase);
         end
         updateClassifyProgress(ctxBase, p, i, numel(logparf), 'Classified');
 
@@ -889,6 +889,13 @@ function ROIManagement(roiobj, data, image, outputName, classiobj, cachePolicyLo
         dataCache = roiobj.data;
     end
 
+    if roiobj.linkedReadOnly
+        channels = localClassifierImageOutputChannels(roiobj, outputName, classiobj);
+        saveLinkedClassifierOutput(roiobj,ctx,channels,outputName);
+        applyRoiCacheRetentionLocal(roiobj,imageCache,dataCache,hadImageBefore,hadDataBefore);
+        return;
+    end
+
     if shouldDeferSaveLocal(saveMode)
         imageSaveChannels = {};
         if hadImageOutput
@@ -973,6 +980,12 @@ function applyAndPersistClassifierPatch(roiobj, patch, ctx, outputName, classiob
             expectedOutput, safeRoiIdLocal(roiobj));
     end
 
+    if roiobj.linkedReadOnly
+        saveLinkedClassifierOutput(roiobj,ctx,patchImageChannels(patch),expectedOutput);
+        applyRoiCacheRetentionLocal(roiobj,imageCache,dataCacheBefore,hadImageBefore,hadDataBefore);
+        return;
+    end
+
     if shouldDeferSaveLocal(saveMode)
         if ~hasImagePatch && ~hasDataPatch
             error('classifyData:EmptyPatchOutput', ...
@@ -1012,6 +1025,29 @@ function applyAndPersistClassifierPatch(roiobj, patch, ctx, outputName, classiob
     [keepImage, keepData] = resolveRoiCacheRetentionLocal( ...
         cachePolicyLocal, hadImageBefore, hadDataBefore, flushAfterSave);
     applyRoiCacheRetentionLocal(roiobj, imageCache, dataCacheAfter, keepImage, keepData);
+end
+
+function saveLinkedClassifierOutput(source,ctx,channels,outputName)
+    assert(isfield(ctx,'io') && isfield(ctx.io,'linkedClassifierResults'), ...
+        'classifyData:LinkedOutputPath','Linked ROI predictions need a run output folder.');
+    folder = ctx.io.linkedClassifierResults;
+    if ~isfolder(folder), mkdir(folder); end
+    output = roi(source.id,source.value);
+    output.path = folder;
+    for name = reshape(channels,1,[])
+        planes = source.findChannelID(name{1});
+        channel = find(strcmp(source.display.channel,name{1}),1);
+        output.addChannel(source.image(:,:,planes,:),name{1}, ...
+            source.display.rgb(channel,:),source.display.intensity(channel,:));
+    end
+    if ~isempty(source.data)
+        output.data = source.data(strcmp({source.data.groupid},outputName));
+    end
+    assert(~isempty(output.image) || ~isempty(output.data),'classifyData:LinkedOutputEmpty', ...
+        'Classifier did not identify predictions to save for ROI %s.',source.id);
+    assert(output.save([],false),'classifyData:LinkedOutputSave', ...
+        'Could not save predictions for ROI %s in %s.',source.id,folder);
+    fprintf('[classifier] Saved predictions for %s in %s\n',source.id,folder);
 end
 
 function changed = maybeApplyPostClassifierLineageLocal(roiobj, classiobj, outputName, ctx)

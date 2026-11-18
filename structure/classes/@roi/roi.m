@@ -39,6 +39,7 @@ classdef roi < handle
 
     end
     properties (Transient)
+             linkedReadOnly = false
              parent=[] % reference of the parent field of view
              cellModel=struct() % lazy, compact object/track/state model cache
              cellModelInfo=struct('loaded',false,'filename','','datenum',NaN)

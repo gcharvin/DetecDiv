@@ -18,8 +18,6 @@ if isempty(trainingFun)
 end
 
 if trainingCall
-    assert(isempty(classif.datasetFile),'classifierModule:Execution', ...
-        'Training with a linked ROI dataset is not yet available.');
     disp(['Launching training procedure with ' trainingFun]);
     if usesPkg
         disp(['[PKG TRAIN] ' trainingFun]);

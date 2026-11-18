@@ -23,6 +23,18 @@ if isempty(pathValue)||isempty(id)
     error('classifierPersistTrainingResult:MissingIdentity', ...
         'Classifier path and identifier are required.');
 end
+if ~isempty(classiObj.datasetFile)
+    target = fullfile(pathValue,'classifier.json');
+    authoritative = classiLoad(target);
+    authoritative.trainingParam = classiObj.trainingParam;
+    authoritative.executionParam = classiObj.executionParam;
+    classiSave(authoritative);
+    report.file = target;
+    report.usedAuthoritativeSnapshot = true;
+    report.savedRoiCount = roiCount(authoritative);
+    report.executionDefaultsFile = classifierPersistTrainingExecutionDefaults(authoritative);
+    return;
+end
 target=fullfile(pathValue,[id '_classification.mat']);
 report.file=target;
 toSave=classiObj;
