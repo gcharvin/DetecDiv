@@ -70,6 +70,42 @@ invoke(findall(blockMenu('grid_b'),'Tag','pipeline-module-replace')); choose('ro
 assert(strcmp(w.Template.nodes(2).type,'roiManual') && isempty(w.Setup.values().runId));
 assert(isequaln(run.ctx,originalContext) && strcmp(fileread(fullfile(run.path,'run.json')),source));
 assert(isempty(dir(fullfile(folder,'**','*.h5'))));
+% The classifier reference is editable in the template and round-trips through a run.
+classiObj = classi('','trained_cells',1,'InitTraining',false);
+classiObj.classifierPkg = 'cellposesam'; classiObj.classifyFun = 'cellposesam.classify';
+snapshot = fullfile(folder,[classiObj.strid '_classification.mat']);
+save(snapshot,'classiObj');
+classifierId = classiObj.strid;
+classiObj = classi('','other_classifier',2,'InitTraining',false);
+classiObj.classifierPkg = 'cnn_lstm'; classiObj.classifyFun = 'cnn_lstm.classify';
+wrongSnapshot = fullfile(folder,[classiObj.strid '_classification.mat']);
+save(wrongSnapshot,'classiObj');
+linked = pipelineConstruct(folder,'Linked classifier',1);
+params = cellposesam.executionSpec().defaults;
+params.pkg = 'cellposesam'; params.channels = {'Phase'};
+linked.nodes = struct('id','cells','name','Segment cells','type','classifier','pkg','cellposesam', ...
+    'func','cellposesam.classify','enabled',true,'params',params, ...
+    'origin',struct('kind','classifier','id','old_classifier','path',fullfile(folder,'old')));
+w.addTemplate(linked); w.selectDraft();
+linkButton = findall(figure,'Tag','pipeline-link-classifier');
+unlinkButton = findall(figure,'Tag','pipeline-unlink-classifier');
+assert(isscalar(linkButton) && strcmp(linkButton.Enable,'on') && strcmp(unlinkButton.Enable,'on'));
+w.widgetEvent('linkClassifier',wrongSnapshot);
+assert(isequal(w.Template,linked) && contains(status.Text,'cnn_lstm'));
+w.widgetEvent('linkClassifier',snapshot);
+assert(strcmp(w.Template.nodes.params.moduleId,classifierId) && strcmp(w.Template.nodes.params.modulePath,folder));
+assert(isequal(w.Template.nodes.params.channels,{'Phase'}) && ~isfield(linked.nodes.params,'moduleId'));
+referenceLabel = findall(figure,'Tag','pipeline-classifier-reference');
+assert(contains(referenceLabel.Text,classifierId) && strcmp(referenceLabel.Tooltip,folder));
+runDraft = w.draftRun();
+assert(strcmp(runDraft.ctx.pipelineSpec.nodes.params.moduleId,classifierId));
+pipelineSave(w.Template,'Artifacts',false,'Audit',false);
+[reopened,message] = pipelineLoad(w.Template.path);
+assert(~isempty(reopened),message);
+assert(strcmp(reopened.nodes.params.moduleId,classifierId));
+detecdivui.Callback.call(unlinkButton.ButtonPushedFcn,unlinkButton,[]);
+assert(strcmp(unlinkButton.Enable,'off') && ~isfield(w.Template.nodes.params,'modulePath'));
+assert(isempty(fieldnames(w.Template.nodes.origin)) && isequal(w.Template.nodes.params.channels,{'Phase'}));
 disp('Module editing test passed: layout, graph menus, catalogue, cancellations, links, run overrides and history.');
 
     function menu = blockMenu(id)

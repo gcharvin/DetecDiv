@@ -33,6 +33,10 @@ classdef PipelineWidget < handle
         Steps
         SelectedStep = 0
         ModuleLabel
+        ClassifierLinkBar = []
+        ClassifierLinkLabel
+        LinkClassifierButton
+        UnlinkClassifierButton
         Checks
         Runs
         RunObjects = []
@@ -448,6 +452,8 @@ classdef PipelineWidget < handle
                 case 'libraryOpen', obj.openLibrarySelection();
                 case 'libraryCopy', obj.copyLibraryPath();
                 case 'libraryClear', obj.clearRecentPipelines();
+                case 'linkClassifier', obj.editClassifierLink(varargin{:});
+                case 'unlinkClassifier', obj.editClassifierLink('');
                 case 'replaceModule'
                     node = obj.CompactGraph.Model.nodes(varargin{1});
                     obj.chooseModule(node.id);
@@ -762,6 +768,7 @@ classdef PipelineWidget < handle
             obj.BindingApply.Enable = 'off'; obj.BindingReset.Enable = 'off';
             obj.SelectedStep = 0;
             obj.ModuleLabel.Text = '—'; obj.ModuleLabel.Tooltip = '';
+            obj.showClassifierLink([]);
             project = []; if ~isempty(obj.Session), project = obj.Session.Project; end
             obj.Draft.select(project,obj.Template);
             obj.loadSettings();
@@ -1817,6 +1824,7 @@ classdef PipelineWidget < handle
             definition = template.nodes(index);
             [~,definitionKeys] = detecdivui.PipelineBindings.describe(definition,template.nodes);
             obj.showStaticParameters(definition,definitionKeys);
+            obj.showClassifierLink(definition);
             obj.updateGraph();
         end
         function loadSettings(obj)
@@ -2059,6 +2067,131 @@ classdef PipelineWidget < handle
                 strcmp(jsonencode(obj.Template.nodes(index)),token.node),'detecdivui:StaticContext', ...
                 'The selected module, pipeline or project changed. Select the parameter again.');
         end
+        function showClassifierLink(obj,node)
+            show = ~isempty(node) && strcmpi(node.type,'classifier');
+            if show
+                [path,id,linked,show] = obj.classifierReference(node);
+            end
+            hasBar = ~isempty(obj.ClassifierLinkBar) && isgraphics(obj.ClassifierLinkBar);
+            if ~show && ~hasBar, return; end
+            grid = obj.ModuleLabel.Parent;
+            if ~hasBar
+                grid.RowHeight = {28,28,'1x'};
+                obj.ParameterViews.Layout.Row = 3;
+                obj.ClassifierLinkBar = uigridlayout(grid,[1 3],'Padding',[0 0 0 0], ...
+                    'ColumnWidth',{'1x',127,66},'ColumnSpacing',4,'Tag','pipeline-classifier-link');
+                obj.ClassifierLinkBar.Layout.Row = 2;
+                obj.ClassifierLinkLabel = uilabel(obj.ClassifierLinkBar,'Interpreter','none', ...
+                    'Tag','pipeline-classifier-reference');
+                obj.LinkClassifierButton = uibutton(obj.ClassifierLinkBar,'Text','Link classifier...', ...
+                    'Tag','pipeline-link-classifier','Tooltip','Choose a saved classifier for this module', ...
+                    'ButtonPushedFcn',{@detecdivui.Callback.event,detecdivui.Callback(obj,'widgetEvent','linkClassifier')});
+                obj.UnlinkClassifierButton = uibutton(obj.ClassifierLinkBar,'Text','Unlink', ...
+                    'Tag','pipeline-unlink-classifier','Tooltip','Remove the classifier reference from the pipeline', ...
+                    'ButtonPushedFcn',{@detecdivui.Callback.event,detecdivui.Callback(obj,'widgetEvent','unlinkClassifier')});
+            end
+            obj.ClassifierLinkBar.Visible = obj.onOff(show);
+            height = 0;
+            if show, height = 28; end
+            grid.RowHeight = {28,height,'1x'};
+            if ~show, return; end
+            obj.ClassifierLinkLabel.Text = 'No linked classifier';
+            obj.ClassifierLinkLabel.Tooltip = '';
+            obj.LinkClassifierButton.Text = 'Link classifier...';
+            if linked
+                obj.ClassifierLinkLabel.Text = ['Classifier: ' id];
+                obj.ClassifierLinkLabel.Tooltip = path;
+                obj.LinkClassifierButton.Text = 'Change classifier...';
+            end
+            editable = isempty(obj.selectedRun()) && isempty(obj.Proposal);
+            obj.LinkClassifierButton.Enable = obj.onOff(editable);
+            obj.UnlinkClassifierButton.Enable = obj.onOff(editable && linked);
+        end
+        function [path,id,linked,show] = classifierReference(obj,node)
+            policy = pipelineClassifierReferencePolicy(node);
+            origin = obj.field(node,'origin',struct());
+            if ~strcmpi(obj.field(origin,'kind',''),'classifier'), origin = struct(); end
+            path = obj.field(node.params,'modulePath','');
+            if isempty(path), path = obj.field(node,'modulePath',''); end
+            if isempty(path), path = obj.field(origin,'path',''); end
+            id = obj.field(node.params,'moduleId','');
+            if isempty(id), id = obj.field(node,'moduleId',''); end
+            if isempty(id), id = obj.field(origin,'id',''); end
+            path = char(string(path)); id = char(string(id));
+            linked = policy.hasReference || ~isempty(path);
+            if linked && isempty(id)
+                [~,id] = fileparts(regexprep(path,'[\\/]+$',''));
+                if isempty(id), id = char(string(obj.field(node.params,'moduleVar',''))); end
+            end
+            % CellposeSAM ships a default model and also accepts fine-tuned classifiers.
+            pkg = obj.field(node,'pkg',obj.field(node.params,'pkg',''));
+            show = policy.showReference || linked || strcmpi(pkg,'cellposesam');
+        end
+        function editClassifierLink(obj,file)
+            if ~isempty(obj.selectedRun()) || ~isempty(obj.Proposal) || isempty(obj.Template) || ...
+                    obj.SelectedStep < 1 || obj.SelectedStep > numel(obj.Template.nodes)
+                return;
+            end
+            node = obj.Template.nodes(obj.SelectedStep);
+            if ~strcmpi(node.type,'classifier'), return; end
+            token = obj.parameterToken(node.id);
+            try
+                [folder,~,linked,show] = obj.classifierReference(node);
+                if ~show, return; end
+                if nargin < 2
+                    if isempty(folder) || ~isfolder(folder), folder = pwd; end
+                    [name,folder] = uigetfile({'*_classification.mat','Saved classifiers'}, ...
+                        'Link classifier',fullfile(folder,'*_classification.mat'));
+                    if isequal(name,0), return; end
+                    file = fullfile(folder,name);
+                end
+                if isempty(file) && ~linked, return; end
+                link = struct();
+                if ~isempty(file)
+                    file = detecdivui.RecentClassifiers.normalizePath(file);
+                    [folder,name,extension] = fileparts(file);
+                    suffix = '_classification';
+                    assert(strcmp(extension,'.mat') && endsWith(name,suffix) && numel(name)>numel(suffix) && isfile(file), ...
+                        'detecdivui:ClassifierSnapshot','Choose an existing <classifier>_classification.mat snapshot.');
+                    activity = obj.Progress.begin('Reading classifier...'); %#ok<NASGU>
+                    [classifier,message] = classiLoad(file);
+                    assert(isa(classifier,'classi') && isscalar(classifier) && isvalid(classifier), ...
+                        'detecdivui:ClassifierSnapshot','Could not load the classifier. %s',char(string(message)));
+                    id = name(1:end-numel(suffix));
+                    assert(strcmp(char(string(classifier.strid)),id),'detecdivui:ClassifierSnapshot', ...
+                        'The snapshot filename must match the saved classifier ID %s.',char(string(classifier.strid)));
+                    expected = char(string(obj.field(node,'pkg',obj.field(node.params,'pkg',''))));
+                    actual = char(string(classifier.classifierPkg));
+                    assert(~isempty(expected) && strcmpi(actual,expected),'detecdivui:ClassifierPackage', ...
+                        'This module uses %s. The selected classifier uses %s.',expected,actual);
+                    link = struct('modulePath',folder,'moduleId',id);
+                end
+                obj.assertParameterToken(token,node.id);
+                index = obj.SelectedStep;
+                assert(index > 0 && index <= numel(obj.Template.nodes) && strcmp(obj.Template.nodes(index).id,node.id) && ...
+                    isempty(obj.Proposal),'detecdivui:ClassifierLinkContext','Select the classifier module again.');
+                copy = obj.copyTemplate();
+                keys = {'modulePath','moduleId','moduleVar'};
+                params = copy.nodes(index).params;
+                params = rmfield(params,intersect(keys,fieldnames(params)));
+                copy.nodes(index).params = obj.overlay(params,link);
+                for key = keys
+                    if isfield(copy.nodes,key{1}), copy.nodes(index).(key{1}) = []; end
+                end
+                origin = obj.field(copy.nodes(index),'origin',struct());
+                if strcmpi(obj.field(origin,'kind',''),'classifier'), copy.nodes(index).origin = struct(); end
+                overrides = obj.Draft.Overrides;
+                at = find(strcmp({overrides.id},node.id),1);
+                if ~isempty(at)
+                    overrides(at).params = rmfield(overrides(at).params,intersect(keys,fieldnames(overrides(at).params)));
+                end
+                obj.installDefinition(copy,obj.Draft.Settings,overrides,index);
+                if isempty(file), obj.setStatus('Classifier link removed');
+                else, obj.setStatus(['Linked classifier ' id]); end
+            catch err
+                obj.setStatus(err.message);
+            end
+        end
         function modifyDefinition(obj,nodeId,params)
             settings = obj.Draft.Settings; overrides = obj.Draft.Overrides;
             copy = obj.copyTemplate();
@@ -2202,6 +2335,7 @@ classdef PipelineWidget < handle
         function clearModuleSelection(obj)
             obj.SelectedStep = 0;
             obj.ModuleLabel.Text = 'Select a module'; obj.ModuleLabel.Tooltip = '';
+            obj.showClassifierLink([]);
             obj.clearStaticParameters();
             obj.BindingTable.Data = cell(0,4); obj.BindingTable.UserData = struct([]);
             obj.BindingRows = struct([]); obj.SelectedBinding = 0;
