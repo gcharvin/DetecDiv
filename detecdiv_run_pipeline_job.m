@@ -90,7 +90,7 @@ function result = detecdiv_run_pipeline_job(jobInput)
 
         runObj = localEnsureRunObject(shallowObj, pipeObj, ctx, payload, runId);
         runObj.status = 'running';
-        runObj.ctx = ctx;
+        runObj.ctx = localRunContextForSave(ctx,payload,runObj.status);
         pipelineRunSave(runObj);
         ctx = runObj.ctx;
         if ~isempty(progressPath)
@@ -103,13 +103,14 @@ function result = detecdiv_run_pipeline_job(jobInput)
         [ctxOut, report] = runPipelineDetecDiv(pipeObj, ctx);
         runObj.status = 'done';
         mutationManifest = detecdiv_build_run_mutation_manifest(runObj, pipeObj, report, ctxOut);
-        runObj.ctx = localStripWorkerCallbacks(ctxOut);
+        runObj.ctx = localRunContextForSave(ctxOut,payload,runObj.status);
         runObj.outputs = struct('report', report, 'mutationManifest', mutationManifest);
         runObj.progress = struct();
         pipelineRunSave(runObj);
         [saveOk, saveMsg] = localMaybeSaveProject(shallowObj, payload);
         if ~saveOk
             runObj.status = 'failed';
+            runObj.ctx = localRunContextForSave(runObj.ctx,payload,runObj.status);
             pipelineRunSave(runObj);
             error('detecdiv_run_pipeline_job:ProjectSaveFailed', ...
                 'Pipeline execution completed, but final project save failed: %s', saveMsg);
@@ -146,9 +147,9 @@ function result = detecdiv_run_pipeline_job(jobInput)
                     runObj.status = 'failed';
                 end
                 if exist('ctxOut', 'var') && ~isempty(ctxOut)
-                    runObj.ctx = localStripWorkerCallbacks(ctxOut);
+                    runObj.ctx = localRunContextForSave(ctxOut,payload,runObj.status);
                 elseif exist('ctx', 'var') && ~isempty(ctx)
-                    runObj.ctx = localStripWorkerCallbacks(ctx);
+                    runObj.ctx = localRunContextForSave(ctx,payload,runObj.status);
                 end
                 if isstruct(report) && ~isempty(fieldnames(report))
                     failureManifest = detecdiv_build_run_mutation_manifest(runObj, pipeObj, report, ctx);
@@ -352,12 +353,24 @@ function localStopWorkerDiary()
     end
 end
 
-function ctx = localStripWorkerCallbacks(ctx)
-    if ~isstruct(ctx)
-        return;
-    end
+function ctx = localRunContextForSave(ctx,payload,status)
+    if ~isstruct(ctx), return; end
     fields = {'progressCallback','workerConsolePath'};
     ctx = rmfield(ctx,fields(isfield(ctx,fields)));
+
+    % The Hub assigns the job ID before starting the worker. The client and
+    % worker may write the same run folder, so use the payload as authority.
+    jobId = localGetText(payload,{'job_id'},'');
+    if isempty(jobId) || strcmpi(localGetText(ctx,{'execution','requested_mode'},''),'local_process')
+        return;
+    end
+    ctx.hub = struct('job_id',jobId,'status',status, ...
+        'project_id',localGetText(payload,{'project_ref','project_id'},''), ...
+        'project_key',localGetText(payload,{'project_ref','project_key'},''));
+    if localIsClassifierScopedPayload(payload)
+        ctx.hub.scope = 'classifier';
+        ctx.hub.classifier_path = localClassifierPathFromPayload(payload);
+    end
 end
 
 function value = localProgressValueFromContext(ctx)

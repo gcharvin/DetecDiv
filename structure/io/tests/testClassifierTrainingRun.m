@@ -20,6 +20,45 @@ verifyEqual(testCase,pipe.nodes.params.feature1,'measurements / intensity');
 verifyEqual(testCase,pipe.nodes.params.executionEnvironment,'cpu');
 end
 
+function testHubWorkerKeepsJobIdThroughCompletion(testCase)
+folder = tempname;
+mkdir(folder);
+cleanup = onCleanup(@()rmdir(folder,'s')); %#ok<NASGU>
+c = classi(folder,'numeric_history',1,'InitTraining',false);
+lstm_timeseries.ensureClassMetadata(c);
+c.roi = roi('cell',[]);
+c.roi.path = c.path;
+c.trainingset = 1;
+c.trainingParam.featureCount = 1;
+c.trainingParam.feature1 = 'measurements / intensity';
+
+for state = {'done','cancelled','failed'}
+    expected = state{1};
+    [run,snapshot] = classifierPrepareTrainingRun(c,1,'hub',['history_' expected]);
+    if ~strcmp(expected,'failed'), run.ctx.dataSeriesNames = {'measurements'}; end
+    cancelFile = fullfile(run.path,'cancel.request');
+    if strcmp(expected,'cancelled')
+        fid = fopen(cancelFile,'w');
+        assert(fid >= 0);
+        fclose(fid);
+    end
+    jobId = char(java.util.UUID.randomUUID());
+    request = pipelineRunJobPayload(run,[],snapshot,'RequestedMode','server', ...
+        'ConsolePath',fullfile(run.path,'worker_console.log'),'CancelTokenFile',cancelFile, ...
+        'ResultPath',fullfile(run.path,'result.json'));
+    request.job_id = jobId;
+    request.execution.dry_run = strcmp(expected,'done');
+    result = detecdiv_run_pipeline_job_guarded(request);
+    assert(strcmp(result.status,expected),'Expected %s, got %s. %s',expected,result.status,result.error);
+    [saved,message] = pipelineRunLoad(result.run_json_path);
+    assert(~isempty(saved),message);
+    verifyEqual(testCase,saved.ctx.hub.job_id,jobId);
+    verifyEqual(testCase,saved.ctx.hub.status,expected);
+    verifyEqual(testCase,saved.ctx.hub.scope,'classifier');
+    verifyTrue(testCase,isfile(fullfile(run.path,'worker_console.log')));
+end
+end
+
 function testFormatInProcessAndPreserveTrainingRequest(testCase)
 assumeTrue(testCase,logical(license('test','Distrib_Computing_Toolbox')));
 folder = tempname;

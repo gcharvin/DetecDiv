@@ -70,13 +70,16 @@ classdef ClassifierWidget < handle
             obj.ReviewActions(2) = uibutton(review,'Text','Validate GT','Tag','classifier-validate-gt', ...
                 'Tooltip','Validate saved ground truth and review coverage; successful validation sets Ready', ...
                 'ButtonPushedFcn',@(~,~)obj.reviewGroundTruth('validate'));
-            runs = uigridlayout(dataset,[1 2]); runs.Padding = [0 0 0 0];
+            runs = uigridlayout(dataset,[1 3]); runs.Padding = [0 0 0 0];
             obj.RunActions(1) = uibutton(runs,'Text','Train...','Tag','classifier-train', ...
                 'Tooltip','Open pipeline run settings for the Training set (Edit mode)', ...
                 'ButtonPushedFcn',@(~,~)obj.prepareRun('train'));
             obj.RunActions(2) = uibutton(runs,'Text','Test...','Tag','classifier-test', ...
                 'Tooltip','Open pipeline run settings for the Test set (Edit mode)', ...
                 'ButtonPushedFcn',@(~,~)obj.prepareRun('validate'));
+            obj.RunActions(3) = uibutton(runs,'Text','History...','Tag','classifier-run-history', ...
+                'Tooltip','Review saved classifier runs and their logs', ...
+                'ButtonPushedFcn',@(~,~)obj.openRunHistory());
             obj.Name = uilabel(root,'Text','Classifier','FontWeight','bold','Interpreter','none');
             row = uigridlayout(root,[1 2]); row.Padding = [0 0 0 0]; row.ColumnWidth = {'1x',48};
             obj.Path = uitextarea(row,'Editable','off','Value',{'—'},'Tag','classifier-path');
@@ -339,6 +342,13 @@ classdef ClassifierWidget < handle
                 obj.Status.Text = err.message; obj.Status.Tooltip = err.message;
             end
         end
+        function window = openRunHistory(obj)
+            window = [];
+            if isempty(obj.Current), return; end
+            classifier = obj.Current;
+            window = detecdivui.RunMonitor.openHistory(char(string(classifier.strid)), ...
+                fullfile(classifier.path,'pipeline_runs'));
+        end
         function app = prepareRun(obj,intent,selection)
             app = [];
             try
@@ -551,6 +561,7 @@ classdef ClassifierWidget < handle
             obj.ReviewActions(2).Enable = obj.InitializeGT.Enable;
             obj.RunActions(1).Enable = matlab.lang.OnOffSwitchState(editable && ~isempty(obj.runIndices('train')));
             obj.RunActions(2).Enable = matlab.lang.OnOffSwitchState(editable && ~isempty(obj.runIndices('validate')));
+            obj.RunActions(3).Enable = matlab.lang.OnOffSwitchState(available);
             if ~isempty(obj.ReviewDialog) && isvalid(obj.ReviewDialog), obj.ReviewDialog.refreshAccess(); end
             if ~available
                 obj.Parameters.Data = cell(0,2); return;

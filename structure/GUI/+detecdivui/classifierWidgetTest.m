@@ -131,6 +131,39 @@ clear closeRun;
 assert(isempty(v.Classifiers.prepareRun('train',selection)));
 assert(contains(status.Text,'selection changed'));
 
+% History opens in Review and restores the saved log and Hub job ID.
+run = pipelineRun('','history_done',1);
+run.path = fullfile(c.path,'pipeline_runs',run.runId);
+run.status = 'done';
+jobId = char(java.util.UUID.randomUUID());
+run.ctx.hub = struct('job_id',jobId);
+pipelineRunSave(run);
+writelines("Training finished successfully.",fullfile(run.path,'worker_console.log'));
+legacy = pipelineRun('','history_legacy',2);
+legacy.path = fullfile(c.path,'pipeline_runs',legacy.runId);
+legacy.createdAt = '01-Jan-2020 10:00:00';
+legacy.status = 'done';
+pipelineRunSave(legacy);
+oldJob = char(java.util.UUID.randomUUID());
+writelines(["Legacy epoch output"; ...
+    "PIPELINE_RUN_RESULT_JSON /worker/work/" + string(oldJob) + ...
+    "/e9c64329-1eca-42fa-bc26-a1e507e07cad/pipeline_run_result.json"], ...
+    fullfile(legacy.path,'worker_console.log'));
+v.Classifiers.setMode('Review');
+assert(strcmp(findall(v.widgetFigure('Classifier'),'Tag','classifier-run-history').Enable,'on'));
+history = v.Classifiers.openRunHistory();
+closeHistory = onCleanup(@()delete(history));
+picker = findall(history,'Tag','pipeline-monitor-runs');
+assert(isequal(picker.Items,{'history_done','history_legacy'}));
+console = findall(history,'Tag','pipeline-monitor-console');
+assert(any(contains(string(console.Value),jobId)));
+assert(any(contains(string(console.Value),'Training finished successfully.')));
+picker.Value = 2; picker.ValueChangedFcn(picker,[]);
+assert(any(contains(string(console.Value),oldJob)));
+assert(any(contains(string(console.Value),'Legacy epoch output')));
+clear closeHistory;
+v.Classifiers.setMode('Edit');
+
 v.loadCurrentImage(); assert(isequal(c.roi(1).image,[]) && ~isempty(c.roi(2).image));
 % Return to a real project without exposing the transient classifier adapter.
 v.selectAgentLocation([1 0 0]);

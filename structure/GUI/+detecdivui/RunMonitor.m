@@ -1,5 +1,5 @@
 classdef RunMonitor < handle
-    % Live console and progress for submissions made by this viewer.
+    % Live progress and saved run consoles.
     properties (SetAccess = private)
         Tab
     end
@@ -7,6 +7,7 @@ classdef RunMonitor < handle
         Runs
         Status
         Console
+        SavedRuns = pipelineRun.empty
         Entries = struct('label',{},'state',{},'message',{},'progress',{},'lines',{}, ...
             'hubDetail',{},'hubError',{},'subscription',{},'future',{},'queue',{},'listener',{},'drainTimer',{})
     end
@@ -18,7 +19,7 @@ classdef RunMonitor < handle
             end
             grid = uigridlayout(parent,[3 1],'Padding',[4 4 4 4],'RowHeight',{26,24,'1x'});
             obj.Runs = uidropdown(grid,'Items',{'No runs launched'},'ItemsData',0, ...
-                'Enable','off','Tag','pipeline-monitor-runs','ValueChangedFcn',@(~,~)obj.render());
+                'Enable','off','Tag','pipeline-monitor-runs','ValueChangedFcn',@(~,~)obj.selectRun());
             obj.Status = uilabel(grid,'Text','','Interpreter','none','Tag','pipeline-monitor-status');
             obj.Console = uitextarea(grid,'Editable','off','FontName','Consolas','Tag','pipeline-monitor-console');
         end
@@ -146,7 +147,85 @@ classdef RunMonitor < handle
             end
         end
     end
+    methods (Static)
+        function window = openHistory(label,root)
+            window = uifigure('Name',['Run History - ' label],'Position',[180 160 650 420], ...
+                'Tag','classifier-run-history-window');
+            grid = uigridlayout(window,[2 1],'RowHeight',{26,'1x'});
+            refresh = uibutton(grid,'Text','Refresh');
+            panel = uipanel(grid,'BorderType','none');
+            monitor = detecdivui.RunMonitor(panel);
+            window.DeleteFcn = @(~,~)delete(monitor);
+            refresh.ButtonPushedFcn = @(~,~)monitor.loadHistory(root);
+            monitor.loadHistory(root);
+        end
+    end
     methods (Access = private)
+        function loadHistory(obj,root)
+            selected = '';
+            if ~isempty(obj.SavedRuns), selected = obj.SavedRuns(obj.Runs.Value).runId; end
+            runs = pipelineRun.empty;
+            for file = reshape(dir(fullfile(root,'*','run.json')),1,[])
+                try
+                    run = pipelineRunLoad(fullfile(file.folder,file.name));
+                    if ~isempty(run), runs(end+1) = run; end %#ok<AGROW>
+                catch
+                    % The worker may be updating run.json. Refresh can retry.
+                end
+            end
+            obj.SavedRuns = detecdivui.ProjectRuns.newestFirst(runs);
+            obj.Runs.ItemsData = [];
+            if isempty(runs)
+                obj.Runs.Items = {'No saved runs'};
+                obj.Runs.ItemsData = 0;
+                obj.Runs.Enable = 'off';
+                obj.Status.Text = '';
+                obj.Console.Value = {};
+                return;
+            end
+            obj.Runs.Items = matlab.lang.makeUniqueStrings({obj.SavedRuns.runId});
+            obj.Runs.ItemsData = 1:numel(runs);
+            previous = find(strcmp({obj.SavedRuns.runId},selected),1);
+            if isempty(previous), previous = 1; end
+            obj.Runs.Value = previous;
+            obj.Runs.Enable = 'on';
+            obj.selectRun();
+        end
+        function selectRun(obj)
+            if isempty(obj.SavedRuns)
+                obj.render();
+                return;
+            end
+            run = obj.SavedRuns(obj.Runs.Value);
+            obj.Status.Text = run.status;
+            obj.Status.Tooltip = run.path;
+            training = obj.consoleTail(fullfile(run.path,'worker_console.log'));
+            formatting = obj.consoleTail(fullfile(run.path,'format','worker_console.log'));
+            hub = obj.field(run.ctx,'hub',struct());
+            jobId = obj.field(hub,'job_id',obj.field(hub,'hub_job_id',''));
+            if isempty(jobId)
+                % Older workers left the Hub job ID in the result receipt.
+                pattern = ['(?m)^PIPELINE_RUN_RESULT_JSON .*[/\\]work[/\\]' ...
+                    '([0-9a-fA-F-]{36})[/\\][0-9a-fA-F-]{36}[/\\]pipeline_run_result\.json\s*$'];
+                match = regexp(training,pattern,'tokens','once');
+                if ~isempty(match), jobId = match{1}; end
+            end
+            lines = {['Run folder: ' run.path]};
+            if ~isempty(jobId), lines{end+1} = ['Hub job: ' jobId]; end
+            if ~isempty(formatting), lines = [lines {'' 'Formatting' formatting}]; end
+            if ~isempty(training)
+                lines = [lines {'' 'Worker console' training}];
+            else
+                log = obj.consoleTail(fullfile(run.path,'run_log.txt'));
+                if ~isempty(log)
+                    lines = [lines {'' 'Run log' log}];
+                elseif isempty(formatting)
+                    lines{end+1} = 'No worker console has been saved.';
+                end
+            end
+            obj.Console.Value = regexp(strjoin(lines,newline),'\r\n|\r|\n','split');
+            scroll(obj.Console,'top');
+        end
         function progress(obj,index,data)
             if obj.isTerminal(obj.Entries(index).state), return; end
             value = data;
@@ -202,6 +281,22 @@ classdef RunMonitor < handle
         end
     end
     methods (Static, Access = private)
+        function text = consoleTail(path)
+            text = '';
+            fid = fopen(path,'rb');
+            if fid < 0, return; end
+            cleanup = onCleanup(@()fclose(fid)); %#ok<NASGU>
+            if fseek(fid,0,'eof') ~= 0, return; end
+            offset = max(0,ftell(fid)-256*1024);
+            if fseek(fid,offset,'bof') ~= 0, return; end
+            bytes = fread(fid,256*1024,'*uint8').';
+            if offset > 0
+                firstNewline = find(bytes == 10,1);
+                if ~isempty(firstNewline), bytes = bytes(firstNewline+1:end); end
+                text = ['[Earlier output in ' path ']' newline];
+            end
+            text = [text native2unicode(bytes,'UTF-8')];
+        end
         function value = field(s,key,fallback)
             value = fallback;
             if isstruct(s) && isscalar(s) && isfield(s,key) && ~isempty(s.(key)), value = s.(key); end

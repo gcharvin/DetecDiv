@@ -21,6 +21,7 @@ function [review, text] = pipelineRunReview(runOrPath, varargin)
     review.generatedAt = char(datetime('now'));
     review.runPath = runPath;
     review.runId = readRunId(runObj, events);
+    review.hubJobId = readHubJobId(runObj);
     review.status = readRunStatus(runObj, events);
     review.eventCount = numel(events);
     review.totalEventCount = totalEventCount;
@@ -154,12 +155,7 @@ function status = readHubRunStatus(runObj)
         return;
     end
     try
-        hub = readRunHubSettings(runObj);
-        if isempty(hub)
-            job = detecdiv_hub_get_pipeline_run(jobId);
-        else
-            job = detecdiv_hub_get_pipeline_run(jobId, hub);
-        end
+        job = detecdiv_hub_get_pipeline_run(jobId);
         if isstruct(job) && isfield(job, 'status') && ~isempty(job.status)
             status = ['hub_' char(string(job.status))];
         end
@@ -199,17 +195,6 @@ function jobId = readHubJobId(runObj)
     end
 end
 
-function hub = readRunHubSettings(runObj)
-    hub = [];
-    try
-        hub = getNestedRunValue(runObj, {'ctx','hub'}, []);
-        if ~isstruct(hub)
-            hub = [];
-        end
-    catch
-        hub = [];
-    end
-end
 
 function summary = summarizeEvents(events)
     summary = struct('startedAt', '', 'endedAt', '', 'durationSec', NaN, ...
@@ -322,7 +307,8 @@ function artifacts = listRunArtifacts(runPath)
         return;
     end
     names = {'run.json','run_params.json','run_summary.txt','run_log.txt', ...
-        'run_events.jsonl','run_review.txt','smoke_report.txt','progress.json'};
+        'run_events.jsonl','run_review.txt','smoke_report.txt','progress.json', ...
+        'worker_console.log',fullfile('format','worker_console.log')};
     for i = 1:numel(names)
         p = fullfile(runPath, names{i});
         if isfile(p)
@@ -336,6 +322,9 @@ function text = formatReviewText(review)
     lines{end+1} = 'Pipeline run review'; %#ok<AGROW>
     lines{end+1} = ['Generated: ' review.generatedAt]; %#ok<AGROW>
     lines{end+1} = ['Run ID: ' review.runId]; %#ok<AGROW>
+    if ~isempty(review.hubJobId)
+        lines{end+1} = ['Hub job: ' review.hubJobId]; %#ok<AGROW>
+    end
     lines{end+1} = ['Status: ' review.status]; %#ok<AGROW>
     lines{end+1} = ['Run folder: ' review.runPath]; %#ok<AGROW>
     if isfield(review, 'totalEventCount') && review.totalEventCount ~= review.eventCount
