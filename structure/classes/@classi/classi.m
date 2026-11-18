@@ -53,6 +53,10 @@ classdef classi < handle
 
         %  inputsize=[]; %size of the network (required for lstm only
     end
+    properties (Transient)
+        datasetFile = ''
+        datasetAnnotationSpec = []
+    end
     methods
         function obj = classi(path, name, id, varargin)
             % COMPATIBLE AVEC CONSTRUCTEUR HISTORIQUE + EXTENSION TYPE CLASSIFIER
@@ -77,18 +81,21 @@ classdef classi < handle
             className  = '';
             classIDReq = [];
             doInit     = true;
+            createFolder = true;
 
             if ~isempty(varargin)
                 p = inputParser;
                 addParameter(p, 'ClassName',   '',       @(x)ischar(x) || isstring(x));
                 addParameter(p, 'ClassID',     [],       @(x)isnumeric(x) || isstring(x));
                 addParameter(p, 'InitTraining', true,    @(x)islogical(x) && isscalar(x));
+                addParameter(p, 'CreateFolder', true, @(x)islogical(x) && isscalar(x));
                 parse(p, varargin{:});
                 opt = p.Results;
 
                 className  = char(opt.ClassName);
                 classIDReq = opt.ClassID;
                 doInit     = opt.InitTraining;
+                createFolder = opt.CreateFolder;
             end
 
             % ----------------------------
@@ -101,7 +108,7 @@ classdef classi < handle
             obj.colormap = shallowColormap(1);
 
             % Création automatique du dossier
-            if ~isempty(path)
+            if createFolder && ~isempty(path)
                 if ~exist(path, "dir")
                     mkdir(path);
                 end
@@ -221,12 +228,10 @@ classdef classi < handle
             obj.path=pathe;
     
 
-            for j=1:numel(obj.roi)
-
-                obj.roi(j).path = pathe;
-                %     obj.roi(j).path=fixpath(fullfile(obj.roi(j).path));
-                %     obj.roi(j).path = replace(obj.roi(j).path,oldfullpath,newpath);
-
+            if isempty(obj.datasetFile)
+                for j = 1:numel(obj.roi)
+                    obj.roi(j).path = pathe;
+                end
             end
 
             % --- keep run paths coherent with the new obj.path ---

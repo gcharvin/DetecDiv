@@ -4,6 +4,11 @@ function classiSave(classiObj, varargin)
 % - Affiche un résumé (#ROIs sauvegardées)
 % - Sauvegarde l'objet classiObj lui-même sur disque
 
+    if ~isempty(classiObj.datasetFile)
+        classifierModule.save(classiObj);
+        return;
+    end
+
     % SaveROIs=false publishes metadata for a worker after ROI edits are committed.
     ip = inputParser;
     addParameter(ip,'SaveROIs',true,@(x)islogical(x) && isscalar(x));

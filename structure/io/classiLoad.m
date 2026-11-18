@@ -3,7 +3,7 @@ function [classiObj msg]=classiLoad(filename)
 msg=[];
 
 if nargin==0
-    [file,path] = uigetfile('*classification*.mat','Select a classification object (i.e. a XXXXX_classification.mat file)',pwd);
+    [file,path] = uigetfile({'classifier.json;*classification*.mat','DetecDiv classifiers'},'Open Classifier',pwd);
 
     if isequal(file,0)
         disp('User selected Cancel')
@@ -12,7 +12,7 @@ if nargin==0
     else
 
 
-        if ~contains(file, 'classification')
+        if ~strcmpi(file,'classifier.json') && ~contains(file, 'classification')
             warndlg('The selected file does not appear to be a classification file.', 'Warning');
             classiObj = [];
             return;
@@ -44,6 +44,10 @@ if isnumeric(filename) % loads classi from repository
 end
 
 [path,file,ext]=fileparts(filename);
+if strcmpi(ext,'.json')
+    classiObj = classifierModule.load(filename);
+    return;
+end
 
 %filename
 abspath=what(path);

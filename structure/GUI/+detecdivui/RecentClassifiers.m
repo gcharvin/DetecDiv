@@ -1,5 +1,5 @@
 classdef RecentClassifiers < handle
-    % Shared classic MAT history; source paths are never probed on startup.
+    % Shared classifier history; source paths are never probed on startup.
     properties (SetAccess=private)
         Paths = strings(0,1)
         File
@@ -55,7 +55,8 @@ classdef RecentClassifiers < handle
             path=char(java.io.File(path).toPath().toAbsolutePath().normalize().toString());
             [~,~,extension]=fileparts(path);
             if isempty(extension), path=[path '.mat'];
-            else, assert(strcmpi(extension,'.mat'),'detecdivui:RecentClassifierPath','Choose a classifier MAT file.'); end
+            else, assert(any(strcmpi(extension,{'.mat','.json'})),'detecdivui:RecentClassifierPath', ...
+                    'Choose a classifier JSON or MAT file.'); end
         end
         function yes=samePath(a,b)
             a=detecdivui.RecentClassifiers.normalizePath(a); b=detecdivui.RecentClassifiers.normalizePath(b);

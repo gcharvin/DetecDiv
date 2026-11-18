@@ -8,6 +8,8 @@ function [app, roiIdx] = classifierOpenValidationPipeline(classiObj, varargin)
 opts = parseOptions(varargin{:});
 opts.intent = normalizeIntent(opts.intent);
 validateClassifierObject(classiObj);
+assert(isempty(classiObj.datasetFile),'classifierModule:Execution', ...
+    'Training and testing with a linked ROI dataset are not yet available.');
 if isempty(opts.executionTarget)
     opts.executionTarget = classifierDefaultExecutionTarget(classiObj.path);
 end

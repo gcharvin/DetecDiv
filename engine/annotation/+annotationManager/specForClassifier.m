@@ -1,6 +1,11 @@
 function spec = specForClassifier(classif)
 %ANNOTATIONMANAGER.SPECFORCLASSIFIER Resolve package or legacy annotation contract.
 
+if isa(classif,'classi') && ~isempty(classif.datasetAnnotationSpec)
+    spec = classif.datasetAnnotationSpec;
+    return;
+end
+
 pkg = propertyText(classif, 'classifierPkg');
 if ~isempty(pkg)
     hook = [pkg '.annotationSpec'];

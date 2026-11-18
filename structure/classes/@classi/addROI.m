@@ -46,6 +46,9 @@ function addROI(classif, obj, varargin)
 %
 % ------------------------------------------------------------
 
+assert(isempty(classif.datasetFile),'classifierModule:Membership', ...
+    'This classifier uses a read-only linked dataset.');
+
 % ---------- Parse inputs ----------
 rois         = [];
 convert      = {};

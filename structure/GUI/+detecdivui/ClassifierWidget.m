@@ -24,6 +24,7 @@ classdef ClassifierWidget < handle
         Advanced = []
         AdvancedSource = []
         Actions = gobjects(0)
+        CreateFrom
         ModeField
         ModeSource = []
         InitializeGT
@@ -37,13 +38,16 @@ classdef ClassifierWidget < handle
             obj.Figure = figure; obj.Viewer = viewer;
             root = uigridlayout(figure,[7 1]); root.Padding = [6 4 6 4];
             root.RowHeight = {60,'2x',22,48,28,'1x',22};
-            bar = uigridlayout(root,[2 2]); bar.Padding = [0 0 0 0];
-            bar.ColumnWidth = {'1x','1x'}; bar.RowHeight = {28,28};
+            bar = uigridlayout(root,[2 3]); bar.Padding = [0 0 0 0];
+            bar.ColumnWidth = {'1x','1x','1x'}; bar.RowHeight = {28,28};
             bar.RowSpacing = 4;
             uibutton(bar,'Text','Open...','Tag','classifier-open','ButtonPushedFcn',@(~,~)viewer.openClassifier());
             obj.Actions(1) = uibutton(bar,'Text','Save','Tag','classifier-save', ...
                 'Tooltip','Save this classifier, including pending ROI annotations', ...
                 'ButtonPushedFcn',@(~,~)obj.save());
+            obj.CreateFrom = uibutton(bar,'Text','New from...','Tag','classifier-fork', ...
+                'Tooltip','Create a classifier that references the selected classifier''s saved ROIs', ...
+                'ButtonPushedFcn',@(~,~)obj.createFrom());
             uibutton(bar,'Text','Refresh','Tag','classifier-refresh','ButtonPushedFcn',@(~,~)obj.refreshCurrent());
             obj.Actions(2) = uibutton(bar,'Text','Advanced...','Tag','classifier-advanced', ...
                 'Tooltip','Open the existing Classifier GUI for dataset preparation, training, validation and runtime export', ...
@@ -113,6 +117,26 @@ classdef ClassifierWidget < handle
                 obj.scanAnnotations([]); obj.datasetRows();
             end
         end
+        function classifier = createFrom(obj,parent,name)
+            classifier = [];
+            source = obj.Current;
+            if isempty(source), return; end
+            try
+                if nargin < 2
+                    response = inputdlg('Name of the new classifier','New Classifier',1,{[source.strid '_new']});
+                    if isempty(response), return; end
+                    name = response{1};
+                    parent = uigetdir(fileparts(source.path),'Choose a folder for the new classifier');
+                    if isequal(parent,0), return; end
+                end
+                activity = obj.Progress.begin('Linking saved ROI files...'); %#ok<NASGU>
+                file = classifierModule.fork(source,parent,name);
+                classifier = obj.Viewer.openClassifier(file);
+                if ~isempty(classifier), obj.annotationStatus('Classifier created with linked ROI files'); end
+            catch err
+                obj.annotationStatus(err.message);
+            end
+        end
         function importWorkspace(obj,entries)
             for entry = reshape(entries,1,[])
                 if strcmp(entry.kind,'classi'), obj.add(entry.object,false); end
@@ -170,11 +194,14 @@ classdef ClassifierWidget < handle
             yes = ~isempty(classifier) && isequal(classifier,obj.Current) && strcmp(obj.Mode,'Edit') && ...
                 (isempty(obj.Advanced) || ~isvalid(obj.Advanced));
         end
+        function yes = canEditDataset(obj,classifier)
+            yes = obj.canEdit(classifier) && isempty(classifier.datasetFile);
+        end
         function yes = annotationContextMatches(obj,c,index,source,editing)
             yes = isvalid(c) && isequal(c,obj.Current) && index == obj.SelectedROI && ...
                 index > 0 && index <= numel(c.roi) && isequal(c.roi(index),source) && ...
                 isequal(obj.Viewer.Session.Classifier,c) && obj.Viewer.Session.Zone == index;
-            if editing, yes = yes && obj.canEdit(c); end
+            if editing, yes = yes && obj.canEditDataset(c); end
         end
         function dialog = reviewGroundTruth(obj,action)
             if nargin < 2, action = 'open'; end
@@ -182,7 +209,7 @@ classdef ClassifierWidget < handle
             try
                 c = obj.Current; index = obj.SelectedROI;
                 if isempty(c) || index < 1 || index > numel(c.roi), return; end
-                if strcmp(action,'validate'), obj.assertEdit(c); end
+                if strcmp(action,'validate'), obj.assertDatasetEdit(c); end
                 if isempty(obj.ReviewDialog) || ~isvalid(obj.ReviewDialog) || ~obj.ReviewDialog.matches(c,index)
                     if ~isempty(obj.ReviewDialog) && isvalid(obj.ReviewDialog), delete(obj.ReviewDialog); end
                     obj.ReviewDialog = detecdivui.ClassifierReviewDialog(obj,obj.Viewer,c,index);
@@ -207,7 +234,7 @@ classdef ClassifierWidget < handle
         end
         function setFrameBounds(obj,c,index,source,value)
             try
-                obj.assertEdit(c);
+                obj.assertDatasetEdit(c);
                 assert(index > 0 && index <= numel(c.roi) && isequal(c.roi(index),source), ...
                     'detecdivui:ClassifierContext','The dataset changed. Select the ROI again.');
                 [~,info] = trainingBounds.resolve(c,index);
@@ -250,7 +277,7 @@ classdef ClassifierWidget < handle
                 target = source.roi(index);
             end
             try
-                obj.assertEdit(source);
+                obj.assertDatasetEdit(source);
                 assert(index >= 1 && index <= numel(source.roi) && isequal(target,source.roi(index)), ...
                     'detecdivui:ClassifierContext','The dataset changed. Select the ROI again.');
                 assert(obj.SelectedROI == index,'detecdivui:ClassifierContext','Select this ROI again before initializing its ground truth.');
@@ -313,6 +340,12 @@ classdef ClassifierWidget < handle
                     'Wait for the active training run before saving this classifier.');
                 [folder,name] = classifier.getPath();
                 assert(isfolder(folder),'detecdivui:ClassifierPath','Classifier folder is unavailable.');
+                if ~isempty(classifier.datasetFile)
+                    classiSave(classifier);
+                    obj.annotationStatus('Classifier settings saved');
+                    obj.Viewer.rememberClassifier(fullfile(folder,'classifier.json'),classifier);
+                    return;
+                end
                 scope = obj.Progress.begin('Saving classifier and ROI edits...'); %#ok<NASGU>
                 obj.Viewer.prepareClassifierSave(classifier);
                 classiSave(classifier);
@@ -328,7 +361,7 @@ classdef ClassifierWidget < handle
         function openAdvanced(obj)
             if isempty(obj.Current), return; end
             try
-                assert(strcmp(obj.Mode,'Edit'),'detecdivui:ClassifierReview','Switch to Edit to open Advanced.');
+                obj.assertDatasetEdit(obj.Current);
                 if ~isempty(obj.Editor) && isvalid(obj.Editor), delete(obj.Editor); end
                 scope = obj.Progress.begin('Opening classifier editor...'); %#ok<NASGU>
                 if ~isempty(obj.Advanced) && isvalid(obj.Advanced)
@@ -354,7 +387,7 @@ classdef ClassifierWidget < handle
             try
                 intent = validatestring(intent,{'train','validate'});
                 source = obj.Current;
-                obj.assertEdit(source);
+                obj.assertDatasetEdit(source);
                 assert(isempty(obj.Editor) || ~isvalid(obj.Editor), ...
                     'detecdivui:ClassifierEditor','Apply or close the parameter editor before preparing a run.');
                 obj.datasetRows();
@@ -425,7 +458,7 @@ classdef ClassifierWidget < handle
     methods (Access = private)
         function requireTrainingSelection(obj,selection)
             source = obj.Current;
-            obj.assertEdit(source);
+            obj.assertDatasetEdit(source);
             obj.datasetRows();
             indices = obj.runIndices('train');
             assert(isequal(source,selection.source) && isequal(indices,selection.indices) && ...
@@ -473,10 +506,11 @@ classdef ClassifierWidget < handle
                 rows(row,:) = {k,char(string(c.roi(k).id)),subset,trainingBounds.text(bounds),status,coverage};
             end
             obj.RoiIndices = indices; obj.ROIs.Data = rows;
-            editable = obj.canEdit(c);
+            editable = obj.canEditDataset(c);
             obj.ROIs.ColumnEditable = [false false editable editable && ~globalBounds false false];
             obj.ROIs.Tooltip = 'Select a ROI to open it; edit Set or inclusive Frame bounds (for example 10:100 or all)';
             if globalBounds, obj.ROIs.Tooltip = 'Frame bounds are controlled by global bounds; use Advanced to change the mode'; end
+            if ~isempty(c.datasetFile), obj.ROIs.Tooltip = ['Linked dataset (read-only): ' c.datasetFile]; end
             at = find(indices == obj.SelectedROI,1);
             if isempty(at), obj.ROIs.Selection = []; else, obj.ROIs.Selection = [at 1]; end
             sources = c.roi(indices);
@@ -501,7 +535,7 @@ classdef ClassifierWidget < handle
             row = event.Indices(1,1); column = event.Indices(1,2);
             if ~obj.currentRow(c,indices,sources,row), return; end
             try
-                obj.assertEdit(c);
+                obj.assertDatasetEdit(c);
                 assert(isempty(obj.Advanced) || ~isvalid(obj.Advanced), ...
                     'detecdivui:ClassifierEditor','Close Advanced before editing this dataset.');
                 index = indices(row);
@@ -555,18 +589,29 @@ classdef ClassifierWidget < handle
             available = ~isempty(obj.Current);
             editable = obj.canEdit(obj.Current);
             for item = reshape(obj.Actions,1,[]), item.Enable = matlab.lang.OnOffSwitchState(editable); end
+            datasetEditable = obj.canEditDataset(obj.Current);
+            obj.Actions(2).Enable = matlab.lang.OnOffSwitchState(datasetEditable);
+            obj.CreateFrom.Enable = matlab.lang.OnOffSwitchState(available);
             obj.ModeField.Enable = matlab.lang.OnOffSwitchState(available);
-            obj.InitializeGT.Enable = matlab.lang.OnOffSwitchState(editable && obj.SelectedROI > 0);
+            obj.InitializeGT.Enable = matlab.lang.OnOffSwitchState(datasetEditable && obj.SelectedROI > 0);
             obj.ReviewActions(1).Enable = matlab.lang.OnOffSwitchState(available && obj.SelectedROI > 0);
             obj.ReviewActions(2).Enable = obj.InitializeGT.Enable;
-            obj.RunActions(1).Enable = matlab.lang.OnOffSwitchState(editable && ~isempty(obj.runIndices('train')));
-            obj.RunActions(2).Enable = matlab.lang.OnOffSwitchState(editable && ~isempty(obj.runIndices('validate')));
+            obj.RunActions(1).Enable = matlab.lang.OnOffSwitchState(datasetEditable && ~isempty(obj.runIndices('train')));
+            obj.RunActions(2).Enable = matlab.lang.OnOffSwitchState(datasetEditable && ~isempty(obj.runIndices('validate')));
             obj.RunActions(3).Enable = matlab.lang.OnOffSwitchState(available);
             if ~isempty(obj.ReviewDialog) && isvalid(obj.ReviewDialog), obj.ReviewDialog.refreshAccess(); end
             if ~available
                 obj.Parameters.Data = cell(0,2); return;
             end
             c = obj.Current; obj.Name.Text = char(string(c.strid));
+            if isempty(c.datasetFile)
+                obj.Actions(1).Tooltip = 'Save this classifier, including pending ROI annotations';
+                obj.ModeField.Tooltip = 'Review data or enable dataset, parameter and annotation editing';
+            else
+                obj.Name.Text = [obj.Name.Text ' | Linked dataset'];
+                obj.Actions(1).Tooltip = 'Save classifier parameters';
+                obj.ModeField.Tooltip = 'Edit classifier parameters. Edit annotations in the original classifier.';
+            end
             obj.Path.Value = {char(string(c.path))};
             if strcmp(obj.Scope.Value,'Properties')
                 [params,~,keys] = obj.values(); rows = cell(numel(keys),2);
@@ -629,6 +674,7 @@ classdef ClassifierWidget < handle
                 end
                 names = split(strtrim(string(params.classes))); names = names(strlength(names)>0);
                 if ~isequal(string(source.classes(:)),names(:))
+                    obj.assertDatasetEdit(source);
                     assert(~isempty(names) && numel(unique(names)) == numel(names), ...
                         'detecdivui:ClassifierClasses','Enter unique, nonempty class names.');
                     mapping = [];
@@ -654,6 +700,11 @@ classdef ClassifierWidget < handle
         function assertEdit(obj,source)
             assert(obj.canEdit(source),'detecdivui:ClassifierReview', ...
                 'Switch this classifier to Edit and close Advanced before making changes.');
+        end
+        function assertDatasetEdit(obj,source)
+            obj.assertEdit(source);
+            assert(isempty(source.datasetFile),'detecdivui:ClassifierLinkedDataset', ...
+                'This classifier uses a read-only linked dataset.');
         end
         function view = parameterView(obj,withCatalog)
             stage = 'Inference'; if startsWith(obj.Scope.Value,'Training'), stage = 'Training'; end

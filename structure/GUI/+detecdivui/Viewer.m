@@ -564,7 +564,7 @@ classdef Viewer < handle
             classifier = [];
             try
                 if nargin < 2
-                    [file,folder] = uigetfile({'*classification*.mat;*.mat','DetecDiv Classifiers (*.mat)'},'Open Classifier');
+                    [file,folder] = uigetfile({'classifier.json;*.mat','DetecDiv classifiers (JSON and MAT)'},'Open Classifier');
                     if isequal(file,0), return; end
                     path = fullfile(folder,file);
                 end
@@ -614,6 +614,8 @@ classdef Viewer < handle
                     source = '';
                     at = find(arrayfun(@(r)isequal(r.object,c),obj.ClassifierSources),1);
                     if ~isempty(at), source = obj.ClassifierSources(at).path;
+                    elseif ~isempty(c.datasetFile)
+                        source = fullfile(c.path,'classifier.json');
                     elseif ~isempty(c.path) && ~isempty(c.strid)
                         [folder,name] = c.getPath(); source = fullfile(folder,[name '_classification.mat']);
                     end
@@ -687,7 +689,7 @@ classdef Viewer < handle
                     if any(arrayfun(@(r)isequal(r,source),c{1}.roi)), classifier = c{1}; break; end
                 end
             end
-            yes = isempty(classifier) || obj.Classifiers.canEdit(classifier);
+            yes = isempty(classifier) || obj.Classifiers.canEditDataset(classifier);
         end
         function target = annotationTarget(obj,provider)
             c = obj.contourContext();
@@ -2152,6 +2154,9 @@ classdef Viewer < handle
                 command = obj.RecentClassifierCommands{k}; command.Enable = 'off'; command.MenuSelectedFcn = [];
                 if k <= numel(paths)
                     path = char(paths(k)); [folder,name,extension] = fileparts(path);
+                    if strcmpi(extension,'.json')
+                        [~,name] = fileparts(folder); extension = '';
+                    end
                     command.Text = sprintf('%d %s%s — %s',k,name,extension,folder);
                     command.Enable = 'on'; command.MenuSelectedFcn = @(~,~)obj.openRecentClassifier(path);
                 end

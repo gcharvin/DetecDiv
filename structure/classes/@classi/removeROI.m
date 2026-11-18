@@ -3,6 +3,8 @@ function report = removeROI(obj, indices)
 % Recovery copies are isolated under .removed_rois, never read by ROI loaders.
 % External source datasets and historical training runs are not modified.
 
+assert(isempty(obj.datasetFile),'classifierModule:Membership', ...
+    'This classifier uses a read-only linked dataset.');
 n = numel(obj.roi);
 validateattributes(indices, {'numeric'}, {'vector','integer','positive','<=',n});
 indices = unique(double(indices(:).'));

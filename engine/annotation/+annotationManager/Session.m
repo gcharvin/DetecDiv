@@ -57,6 +57,7 @@ classdef Session < handle
         end
 
         function report = bootstrap(obj, varargin)
+            obj.assertWritable();
             report = annotationManager.bootstrap( ...
                 obj.Classifier, obj.Roi, obj.Spec, varargin{:});
             obj.refresh();
@@ -70,6 +71,7 @@ classdef Session < handle
         end
 
         function report = initialize(obj, recipe, varargin)
+            obj.assertWritable();
             report = annotationManager.initialize( ...
                 obj.Classifier, obj.Roi, obj.Spec, recipe, varargin{:});
             obj.refresh();
@@ -77,6 +79,7 @@ classdef Session < handle
         end
 
         function report = importBundle(obj, bundle, varargin)
+            obj.assertWritable();
             % Import a provenance-bearing external GT bundle as editable
             % managed Draft data. Coverage is copied explicitly; absent
             % coverage is never inferred from the presence of assets.
@@ -87,6 +90,7 @@ classdef Session < handle
         end
 
         function report = startBlank(obj, varargin)
+            obj.assertWritable();
             report = annotationManager.startBlank( ...
                 obj.Classifier, obj.Roi, obj.Spec, varargin{:});
             obj.refresh();
@@ -94,6 +98,7 @@ classdef Session < handle
         end
 
         function entry = markReviewed(obj, varargin)
+            obj.assertWritable();
             if ~hasOption(varargin, 'Frames')
                 varargin = [varargin {'Frames', obj.trainingFrames()}];
             end
@@ -104,6 +109,7 @@ classdef Session < handle
         end
 
         function entry = markUnreviewed(obj, varargin)
+            obj.assertWritable();
             if ~hasOption(varargin, 'Frames')
                 varargin = [varargin {'Frames', obj.trainingFrames()}];
             end
@@ -113,6 +119,7 @@ classdef Session < handle
         end
 
         function entry = markChanged(obj, varargin)
+            obj.assertWritable();
             entry = annotationManager.markChanged(obj.Roi, obj.Spec, varargin{:});
             entry = obj.completeRoiReviewWhenFramesComplete(entry, ...
                 optionValue(varargin, 'Save', true));
@@ -120,6 +127,7 @@ classdef Session < handle
         end
 
         function report = validate(obj, varargin)
+            obj.assertWritable();
             % Upgrade legacy/in-progress sessions that reviewed every frame
             % in the training interval but still carry an unconfirmed
             % ROI-level unit such as parentage.
@@ -185,6 +193,7 @@ classdef Session < handle
         end
 
         function [entry, report] = approve(obj, varargin)
+            obj.assertWritable();
             [~, migration] = obj.prepareCurrentGroundTruthForValidation();
             [entry, report] = annotationManager.approve(obj.Roi, obj.Spec, ...
                 'ReviewFrames', obj.trainingFrames(), varargin{:});
@@ -208,6 +217,7 @@ classdef Session < handle
         end
 
         function report = recordCensorSuggestionDecision(obj, issue, decision)
+            obj.assertWritable();
             % Persist UI triage separately from GT and remove the treated
             % row from the cached dialog snapshot. Re-running the complete
             % geometry audit for every click makes large ROIs unusable.
@@ -233,6 +243,7 @@ classdef Session < handle
         end
 
         function setFrameBounds(obj, value)
+            obj.assertWritable();
             trainingBounds.setRoi(obj.Classifier, obj.RoiIndex, value, ...
                 'FrameCount', annotationManager.frameCount(obj.Roi));
             obj.clearPersistedValidation();
@@ -243,6 +254,7 @@ classdef Session < handle
         end
 
         function clearFrameBounds(obj)
+            obj.assertWritable();
             trainingBounds.clearRoi(obj.Classifier, obj.RoiIndex);
             obj.clearPersistedValidation();
             obj.clearFindingsCache();
@@ -276,6 +288,11 @@ classdef Session < handle
     end
 
     methods (Access = private)
+        function assertWritable(obj)
+            assert(~isa(obj.Classifier,'classi') || isempty(obj.Classifier.datasetFile), ...
+                'annotationManager:LinkedDataset','Edit ground truth from the original dataset.');
+        end
+
         function entry = completeRoiReviewWhenFramesComplete(obj, entry, saveValue)
             if nargin < 2 || isempty(entry)
                 [entry, found] = annotationManager.entryForSpec( ...

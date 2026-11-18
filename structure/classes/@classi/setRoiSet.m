@@ -1,5 +1,7 @@
 function setRoiSet(classif,index,subset)
 %SETROISET Keep a single ROI's dataset membership and legacy training list in sync.
+assert(isempty(classif.datasetFile),'classifierModule:Membership', ...
+    'This classifier uses a read-only linked dataset.');
 validateattributes(index,{'numeric'},{'scalar','integer','positive','<=',numel(classif.roi)});
 subset = validatestring(subset,{'Training','Test','Validation'});
 train = reshape(double(classif.trainingset),1,[]);
