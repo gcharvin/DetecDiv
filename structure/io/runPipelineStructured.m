@@ -2034,15 +2034,17 @@ function ctx = executeClassifierNode(node, ctx)
     p = pipelineApplyPythonBackendToNodeParams(p, pkgName, ctx);
     intent = classifierRunIntent(ctx, p);
     refClassi = resolveClassifierReference(node, p, ctx);
-    clsObj = classi(pwd, 'pipeline_classifier', randi(1e9), 'CreateFolder',false);
+    linked = ~isempty(refClassi) && ~isempty(refClassi.datasetFile);
+    clsObj = classi('', 'pipeline_classifier', randi(1e9), ...
+        'InitTraining',false,'CreateFolder',~linked);
     clsObj.strid = char(string(node.id));
 
     if ~isempty(refClassi)
         clsObj = applyClassifierReference(clsObj, refClassi);
-        if ~isempty(refClassi.datasetFile)
-            clsObj.bounds = refClassi.bounds;
-            clsObj.roi = refClassi.roi;
-        end
+    end
+    if linked
+        clsObj.bounds = refClassi.bounds;
+        clsObj.roi = refClassi.roi;
     end
     if isfield(p,'modulePath') && ~isempty(p.modulePath)
         refInfoForPath = resolveNodeModuleReference(node, p, 'classifier', ctx);

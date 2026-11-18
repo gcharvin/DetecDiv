@@ -1,7 +1,8 @@
-function testClassifierModuleRuns(root,hubCommit)
+function testClassifierModuleRuns(root,hubCommit,hubTargetId)
 % Exercise linked numeric training and test through real process workers.
 if nargin < 1, root = tempname; end
 if nargin < 2, hubCommit = ''; end
+if nargin < 3, hubTargetId = ''; end
 assert(~isfolder(root),'Choose a new test folder.');
 mkdir(root);
 if isempty(hubCommit), cleanup = onCleanup(@()rmdir(root,'s')); end %#ok<NASGU>
@@ -72,7 +73,7 @@ fprintf('LINKED CLASSIFIER FORMAT, TRAIN AND TEST PASSED (%s)\n',mode);
             return;
         end
         hub = detecdiv_hub_settings_get();
-        [job,~] = detecdiv_hub_submit_pipeline_run(run,[],'Hub',hub);
+        [job,~] = detecdiv_hub_submit_pipeline_run(run,[],'Hub',hub,'ExecutionTargetId',hubTargetId);
         id = char(string(job.id));
         fprintf('HUB JOB %s %s\n',run.runId,id);
         until = tic;
