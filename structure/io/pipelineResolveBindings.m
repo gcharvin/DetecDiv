@@ -93,7 +93,13 @@ for i = 1:numel(inputs)
         continue;
     end
     choice = getFieldLocal(item, 'autoChoice', struct([]));
-    value = resourceConcreteNameLocal(choice);
+    if strcmpi(param, 'extractChannels') && ~isempty(choice) && ...
+            all(strcmpi({choice.sourceKind}, 'sourceInventory'))
+        value = unique({choice.concreteName}, 'stable');
+        value = value(~cellfun(@isempty, value));
+    else
+        value = resourceConcreteNameLocal(choice);
+    end
     if isempty(value)
         continue;
     end

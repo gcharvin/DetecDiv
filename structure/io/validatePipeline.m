@@ -1359,6 +1359,9 @@ function nodeReport = attachResourceBindingReport(nodeReport, node, state)
         end
         br = evaluateResourceInput(node, r, state.resources, getField(state, 'ctx', struct()));
         inputReports(end+1) = br; %#ok<AGROW>
+        if isOptionalSourceChannelSpec(r) && strcmp(br.status, 'auto_resolvable')
+            nodeReport.configuredChannels = {br.autoChoice.concreteName};
+        end
         if resourceStatusRank(br.status) > resourceStatusRank(worstStatus)
             worstStatus = br.status;
             worstMessage = br.message;
@@ -1371,7 +1374,7 @@ function nodeReport = attachResourceBindingReport(nodeReport, node, state)
         if isempty(getField(r, 'type', ''))
             continue;
         end
-        outputReports = [outputReports makeResourceOutput(node, r)]; %#ok<AGROW>
+        outputReports = [outputReports makeResourceOutput(node, r, state.imageChannels)]; %#ok<AGROW>
     end
     outputReports = expandAllRoiExtractChannelOutputs(node, nodeReport, state, outputReports);
 
@@ -1558,7 +1561,12 @@ function br = evaluateResourceInput(node, spec, availableResources, ctx)
         end
     elseif ~isempty(symbolic)
         symbolicChoice = findSymbolicResourceChoice(compatible, symbolic);
-        if numel(symbolicChoice) == 1
+        isSourceCollection = isOptionalSourceChannelSpec(spec) && isSymbolicChannelCollectionValue(symbolic);
+        if isSourceCollection
+            symbolicChoice = symbolicChoice(strcmpi({symbolicChoice.sourceKind}, 'sourceInventory') & ...
+                ~cellfun(@isempty, {symbolicChoice.concreteName}));
+        end
+        if numel(symbolicChoice) == 1 || (isSourceCollection && ~isempty(symbolicChoice))
             status = 'auto_resolvable';
             autoChoice = symbolicChoice;
             msg = sprintf('Node %s keeps symbolic %s/%s binding to %s.', ...
@@ -3869,32 +3877,32 @@ function out = normalizeResourceInventory(v)
     end
 end
 
-function out = makeResourceOutput(node, spec)
+function out = makeResourceOutput(node, spec, imageChannels)
+    if nargin < 3, imageChannels = {}; end
     nodeId = char(string(getField(node, 'id', '')));
     % Source inventories declare a collection, not a scalar GUI choice whose
-    % last element is selected. Publish every declared source channel so a
-    % template can project them into ROI channels without a loaded project.
+    % last element is selected. Use the run inventory if no filter is declared.
     if strcmpi(char(string(getField(spec, 'type', ''))), 'channel') && ...
             strcmpi(char(string(getField(spec, 'port', ''))), 'channels') && ...
             strcmpi(char(string(getField(spec, 'transfer', ''))), 'sourceInventory')
         [hasRaw, raw] = resolveResourceRawValue(node, spec);
-        if hasRaw
-            names = unique(normalizeChannelList(raw), 'stable');
-            if ~isempty(names)
-                out = resourceBindingDef();
-                symbol = char(string(getField(spec, 'symbol', 'channels')));
-                if ~contains(symbol, '.'), symbol = [nodeId '.' symbol]; end
-                for i = 1:numel(names)
-                    item = resourceBindingDef('channel', char(string(spec.role)), ...
-                        symbol, names{i}, nodeId, 'channels', ...
-                        char(string(spec.transfer)));
-                    item.param = char(string(getField(spec, 'param', '')));
-                    item.message = sprintf('Node %s provides channel/%s resource "%s".', ...
-                        nodeId, item.role, names{i});
-                    out(end+1) = item; %#ok<AGROW>
-                end
-                return;
+        names = imageChannels;
+        if hasRaw, names = normalizeChannelList(raw); end
+        names = unique(names, 'stable');
+        if ~isempty(names)
+            out = resourceBindingDef();
+            symbol = char(string(getField(spec, 'symbol', 'channels')));
+            if ~contains(symbol, '.'), symbol = [nodeId '.' symbol]; end
+            for i = 1:numel(names)
+                item = resourceBindingDef('channel', char(string(spec.role)), ...
+                    symbol, names{i}, nodeId, 'channels', ...
+                    char(string(spec.transfer)));
+                item.param = char(string(getField(spec, 'param', '')));
+                item.message = sprintf('Node %s provides channel/%s resource "%s".', ...
+                    nodeId, item.role, names{i});
+                out(end+1) = item; %#ok<AGROW>
             end
+            return;
         end
     end
     concreteName = resolveResourceOutputName(node, spec);

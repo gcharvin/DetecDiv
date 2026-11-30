@@ -58,6 +58,47 @@ names = ["ch1--" "ch2--" "ch3--" "ch4--" "ch5--" "ch6--"];
 assertDeclaredSourceInventory(t,names);
 end
 
+function testDryRunResolvesNamedSourceWithEmptyFilterAndExistingRoi(t)
+names = {'0 TL _z1','RoGFP_z2','0 TL _z3'};
+for filter = {[], {}}
+    pipe = sourceExtractionPipeline(filter{1});
+    ctx = struct('images',1,'channels',{names},'roiList',roi('existing',[]));
+    [ok, report] = runPipelineDry(pipe, ctx, struct('allowGui',false));
+    verifyTrue(t,ok,strjoin(report.errors,' | '));
+    verifyEqual(t,report.nodes(2).params.extractChannels,names);
+    verifyEqual(t,{report.binding.nodes.extract.resources.outputs.concreteName},names);
+end
+end
+
+function testNamedSourceUsesOnlyChannelsDeclaredByItsLoader(t)
+names = {'BF','GFP','RFP'};
+selected = names([1 3]);
+pipe = sourceExtractionPipeline(selected);
+ctx = struct('images',1,'channels',{names},'roiList',roi('existing',[]));
+[ok, report] = runPipelineDry(pipe, ctx, struct('allowGui',false));
+verifyTrue(t,ok,strjoin(report.errors,' | '));
+verifyEqual(t,report.nodes(2).params.extractChannels,selected);
+verifyEqual(t,{report.binding.nodes.extract.resources.outputs.concreteName},selected);
+end
+
+function testNamedSourceWithUnknownInventoryRemainsDeferred(t)
+pipe = sourceExtractionPipeline([]);
+ctx = struct('images',1,'roiList',roi('existing',[]));
+[resolved, report] = pipelineResolveBindings(pipe, ctx, struct('allowGui',false));
+verifyEqual(t,resolved.nodes(2).params.extractChannels,'@load.channels');
+verifyEmpty(t,report.applied);
+end
+
+function pipe = sourceExtractionPipeline(filter)
+loader = node('load','dataLoader'); loader.type = 'dataLoader';
+loader.params = struct('channelFilter',{filter});
+extract = node('extract','roiExtract'); extract.type = 'roiExtract';
+extract.params = struct('extractChannels','@load.channels');
+edge = struct('from','load','to','extract','fromPort','', ...
+    'toPort','','condition','resourceBinding');
+pipe = struct('nodes',[loader extract],'edges',edge);
+end
+
 function assertDeclaredSourceInventory(t,names)
 loader = node('load','dataLoader'); loader.type = 'dataLoader';
 loader.params = struct('channelFilter',{names});

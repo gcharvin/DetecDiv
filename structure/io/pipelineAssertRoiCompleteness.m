@@ -10,10 +10,14 @@ if planned
         c = pipelineNodeContract(nodes(i));
         for s = c.resources.out
             if ~any(strcmpi(s.type, {'channel','mask'})), continue; end
+            % Source channel inventories are not written into ROI stores.
+            if strcmpi(s.transfer, 'sourceInventory'), continue; end
             key = char(string(s.nameParam));
             if isfield(nodes(i).params, key)
                 value = nodes(i).params.(key);
+                if isempty(value), continue; end
                 if iscell(value), value = value{end}; end
+                if isempty(value), continue; end
                 produced{end+1} = pipelinePhysicalResourceOutputName(nodes(i), s, value); %#ok<AGROW>
             end
         end
