@@ -69,6 +69,8 @@ classdef Viewer < handle
         Axes
         ImageGrid
         ImageAxes = gobjects(0)
+        ImageHandles = gobjects(0)
+        ImageVectors = gobjects(0,1)
         ImageLink = []
         ImageRevision = 0
         OverlayChannels
@@ -301,7 +303,7 @@ classdef Viewer < handle
                 'ButtonPushedFcn',@(~,~)obj.stepFrame(1));
             obj.Frame = uieditfield(timeline,'numeric','Value',1,'Limits',[1 Inf], ...
                 'RoundFractionalValues','on','Enable','off','Tag','frame-number', ...
-                'Tooltip','Frame number','ValueChangedFcn',@(~,~)obj.render());
+                'Tooltip','Frame number','ValueChangedFcn',@(src,~)obj.setFrame(src.Value));
             obj.FrameCount = uilabel(timeline,'Text','/ 1');
             obj.FrameCount.Layout.Column = 5;
             navigation = uigridlayout(timeline,[1 4]); navigation.Layout.Row = 1; navigation.Layout.Column = 4;
@@ -1365,8 +1367,9 @@ classdef Viewer < handle
             end
         end
         function closeContourTool(obj)
-            previousSync = obj.ObjectsSync;
             wasPainting = obj.hasMaskWidget() && obj.Masks.Active;
+            if ~wasPainting && (isempty(obj.MasksTab) || ~isvalid(obj.MasksTab) || isempty(obj.MasksTab.Parent)), return; end
+            previousSync = obj.ObjectsSync;
             obj.ObjectsSync = true;
             if obj.hasMaskWidget(), obj.Masks.setActive(false); end
             if ~isempty(obj.MasksTab) && isvalid(obj.MasksTab), obj.MasksTab.Parent = []; end
@@ -1407,6 +1410,8 @@ classdef Viewer < handle
             end
         end
         function closeTracksTool(obj)
+            tracking = obj.hasTracksWidget() && obj.Tracks.Active;
+            if ~tracking && (isempty(obj.TracksTab) || ~isvalid(obj.TracksTab) || isempty(obj.TracksTab.Parent)), return; end
             previousSync = obj.ObjectsSync;
             obj.ObjectsSync = true;
             if obj.hasTracksWidget(), obj.Tracks.setActive(false); end
@@ -2866,6 +2871,7 @@ classdef Viewer < handle
             obj.TimeSlider.Value = obj.Frame.Value;
             obj.TimeSlider.Enable = obj.onOff(available && frames > 1);
             obj.updateFrameActions(available);
+            obj.applyNavigation(); obj.refreshKeyboard();
         end
         function updateFrameActions(obj,available)
             obj.Previous.Enable = obj.onOff(available && obj.Frame.Value > 1);
@@ -2874,8 +2880,6 @@ classdef Viewer < handle
             obj.NextMenu.Enable = obj.Next.Enable;
             obj.JumpBackMenu.Enable = obj.Previous.Enable;
             obj.JumpForwardMenu.Enable = obj.Next.Enable;
-            obj.applyNavigation();
-            obj.refreshKeyboard();
         end
         function refreshKeyboard(obj)
             if isempty(obj.KeyboardView) || ~isvalid(obj.KeyboardView) || obj.Closing, return; end
@@ -2978,7 +2982,7 @@ classdef Viewer < handle
                 return;
             end
             obj.cancelPreview();
-            obj.Frame.Value = min(max(1,frame),obj.MaxFrame); obj.render();
+            obj.Frame.Value = min(max(1,frame),obj.MaxFrame); obj.render('',true);
         end
         function queuePreview(obj,kind,value,index)
             if obj.Closing || ~obj.ImageRequested || obj.DrawingROI || isempty(obj.DisplayModel), return; end
@@ -3022,19 +3026,27 @@ classdef Viewer < handle
         end
         function stepFrame(obj,delta)
             if obj.DrawingROI, return; end
-            obj.setFrame(obj.Frame.Value+delta);
+            frame = min(obj.MaxFrame,max(1,obj.Frame.Value+delta));
+            if frame ~= obj.Frame.Value, obj.setFrame(frame); end
             obj.focusImage();
         end
         function focusImage(obj)
             % Selecting a document does not move focus off its native buttons.
-            obj.Host.focusWidget('Image');
+            selected = obj.Host.App.SelectedChild;
+            if ~isstruct(selected) || ~isscalar(selected) || ~isfield(selected,'tag') || ~strcmpi(selected.tag,'image') || ...
+                    ~obj.Host.Widgets.image.Showing
+                obj.Host.focusWidget('Image');
+            end
             obj.KeyboardFocusRequest = obj.KeyboardFocusRequest+1;
             obj.refreshKeyboard();
         end
-        function render(obj,preview)
+        function render(obj,preview,frameOnly)
             if nargin < 2, preview = ''; end
+            if nargin < 3, frameOnly = strcmp(preview,'frame'); end
             if obj.Session.Position == 0 || ~obj.ImageRequested, return; end
-            activity = obj.Progress.begin('Reading image and rendering layers...'); %#ok<NASGU>
+            if ~frameOnly
+                activity = obj.Progress.begin('Reading image and rendering layers...'); %#ok<NASGU>
+            end
             try
                 obj.Frame.Value = min(obj.Frame.Value,obj.MaxFrame);
                 if ~strcmp(preview,'frame'), obj.TimeSlider.Value = obj.Frame.Value; end
@@ -3046,18 +3058,21 @@ classdef Viewer < handle
                     view = obj.DisplayModel.compose(obj.Frame.Value,obj.Channels.Value);
                     view.layer = obj.Channels.Value; view.title = ''; views = {view};
                 end
-                obj.refreshLayerControls(strcmp(preview,'contrast'));
                 key = sprintf('%d:%d:%d',obj.ActiveProject,obj.Session.Position,obj.Session.Zone);
                 keepView = strcmp(key,obj.RenderKey);
-                xl = obj.Axes.XLim; yl = obj.Axes.YLim;
-                obj.suspendNavigation();
-                navigation=onCleanup(@()obj.applyNavigation());
-                obj.renderImagePanels(views,separated,keepView,xl,yl);
-                if ~keepView && obj.ActiveImageView > 0
-                    state = obj.ImageViews(obj.ActiveImageView);
-                    if ~isempty(state.xlim)
-                        for ax = reshape(obj.ImageAxes,1,[])
-                            ax.XLim = state.xlim; ax.YLim = state.ylim;
+                reused = frameOnly && keepView && obj.updateImagePanels(views);
+                obj.refreshLayerControls(strcmp(preview,'contrast'),reused);
+                if ~reused
+                    xl = obj.Axes.XLim; yl = obj.Axes.YLim;
+                    obj.suspendNavigation();
+                    navigation = onCleanup(@()obj.applyNavigation());
+                    obj.renderImagePanels(views,separated,keepView,xl,yl);
+                    if ~keepView && obj.ActiveImageView > 0
+                        state = obj.ImageViews(obj.ActiveImageView);
+                        if ~isempty(state.xlim)
+                            for ax = reshape(obj.ImageAxes,1,[])
+                                ax.XLim = state.xlim; ax.YLim = state.ylim;
+                            end
                         end
                     end
                 end
@@ -3070,7 +3085,7 @@ classdef Viewer < handle
                 if ~isempty(obj.Classifiers) && isvalid(obj.Classifiers), obj.Classifiers.onImageFrame(); end
                 if ~isempty(obj.MovieExport)&&isvalid(obj.MovieExport), obj.MovieExport.setContext(); end
                 if obj.measurementActive(), obj.Measurements.onRender(); end
-                obj.applyNavigation();
+                if ~reused, clear navigation; end
                 obj.refreshKeyboard();
                 obj.RenderKey = key; obj.CopyMenu.Enable = 'on';
                 source = 'Raw';
@@ -3111,12 +3126,36 @@ classdef Viewer < handle
             obj.suspendNavigation();
             obj.ensureImagePanels(1); obj.Axes = obj.ImageAxes(1);
             cla(obj.Axes); title(obj.Axes,''); obj.Axes.Tag = 'image-view';
+            obj.ImageHandles = gobjects(0); obj.ImageVectors = gobjects(0,1);
             obj.ImageRevision = obj.ImageRevision+1;
             obj.applyNavigation();
+            obj.refreshKeyboard();
             if obj.measurementActive(), obj.Measurements.onRender(); end
+        end
+        function reused = updateImagePanels(obj,views)
+            % Frame changes leave the layout, ROI outlines and image callbacks intact.
+            reused = false;
+            if numel(views) ~= numel(obj.ImageHandles) || ~all(isgraphics(obj.ImageHandles,'image')), return; end
+            for k = 1:numel(views)
+                h = obj.ImageHandles(k); view = views{k};
+                if h.Parent.UserData.layer ~= view.layer || ~isequal(size(h.CData),size(view.pixels)) || ...
+                        view.native ~= strcmp(h.CDataMapping,'scaled')
+                    return;
+                end
+            end
+            delete(obj.ImageVectors(isgraphics(obj.ImageVectors)));
+            obj.ImageVectors = gobjects(0,1);
+            for k = 1:numel(views)
+                h = obj.ImageHandles(k); view = views{k};
+                h.CData = view.pixels;
+                if view.native && ~isequal(h.Parent.CLim,view.limits), h.Parent.CLim = view.limits; end
+                obj.drawImageVectors(h.Parent,view);
+            end
+            reused = true;
         end
         function renderImagePanels(obj,views,separated,keepView,xl,yl)
             obj.ensureImagePanels(numel(views)); obj.ImageRevision = obj.ImageRevision+1;
+            obj.ImageHandles = gobjects(1,numel(views)); obj.ImageVectors = gobjects(0,1);
             selected = find(cellfun(@(v)v.layer == obj.Channels.Value,views),1);
             matched = ~isempty(selected);
             if isempty(selected), selected = 1; end
@@ -3125,15 +3164,15 @@ classdef Viewer < handle
                 ax = obj.ImageAxes(k); view = views{k}; plane = view.pixels; cla(ax);
                 ax.Tag = 'channel-view'; if k == selected, ax.Tag = 'image-view'; end
                 if view.native
-                    imagesc(ax,plane); colormap(ax,gray(256)); ax.CLim = view.limits;
+                    imageHandle = imagesc(ax,plane); colormap(ax,gray(256)); ax.CLim = view.limits;
                 else
-                    image(ax,plane);
+                    imageHandle = image(ax,plane);
                 end
+                obj.ImageHandles(k) = imageHandle;
                 axis(ax,'image'); ax.XTick = []; ax.YTick = []; ax.YDir = 'reverse';
                 ax.ContextMenu = obj.ImageMenu; ax.UserData = struct('layer',view.layer);
                 callback = detecdivui.Callback(obj,'widgetEvent','imageLayer',view.layer,obj.ImageRevision);
                 ax.ButtonDownFcn = {@detecdivui.Callback.eventWithSource,callback};
-                imageHandle = findall(ax,'Type','image');
                 set(imageHandle,'ContextMenu',obj.ImageMenu,'ButtonDownFcn',{@detecdivui.Callback.eventWithSource,callback});
                 label = ''; if separated, label = view.title; end
                 color = [.25 .3 .35]; if matched && k == selected, color = [0 .4 .65]; end
@@ -3141,16 +3180,19 @@ classdef Viewer < handle
                 if obj.Session.Zone == 0 && obj.Overlays.Value, obj.drawRegions(ax,view.layer); end
                 if keepView, ax.XLim = xl; ax.YLim = yl;
                 else, ax.XLim = [.5 size(plane,2)+.5]; ax.YLim = [.5 size(plane,1)+.5]; end
-                if isfield(view,'vectors') && ~isempty(view.vectors)
-                    options = score_collectDisplayOptions('mode','display','frames',1,'hideStamp',true);
-                    [~,contours] = score_displayVectorGraphics(ax,1,1,view.vectors,options);
-                    set(contours,'Tag','mask-contour','HitTest','off','PickableParts','none');
-                    if isfield(view,'parentLinkCount')&&view.parentLinkCount>0
-                        set(contours(end-view.parentLinkCount+1:end),'Tag','track-link');
-                    end
-                end
+                obj.drawImageVectors(ax,view);
             end
             if numel(obj.ImageAxes) > 1, obj.ImageLink = linkprop(obj.ImageAxes,{'XLim','YLim'}); end
+        end
+        function drawImageVectors(obj,ax,view)
+            if isempty(view.vectors), return; end
+            options = score_collectDisplayOptions('mode','display','frames',1,'hideStamp',true);
+            [~,contours] = score_displayVectorGraphics(ax,1,1,view.vectors,options);
+            set(contours,'Tag','mask-contour','HitTest','off','PickableParts','none');
+            if view.parentLinkCount > 0
+                set(contours(end-view.parentLinkCount+1:end),'Tag','track-link');
+            end
+            obj.ImageVectors = [obj.ImageVectors; contours(:)];
         end
         function selectImageLayer(obj,index,revision,source,event)
             if nargin < 5, event = []; end
@@ -3382,13 +3424,18 @@ classdef Viewer < handle
                 obj.refreshLayerControls(); obj.Status.Text = err.message;
             end
         end
-        function refreshLayerControls(obj,previewContrast)
+        function refreshLayerControls(obj,previewContrast,frameOnly)
             if nargin < 2, previewContrast = false; end
+            if nargin < 3, frameOnly = false; end
             layers = obj.DisplayModel.Layers;
             if isempty(layers), obj.clearLayerControls(); return; end
             obj.syncPresetControls();
             index = obj.Channels.Value;
-            obj.LayerTable.update(layers,index,~obj.isSeparated());
+            overlay = ~obj.isSeparated();
+            previous = obj.LayerTable.State;
+            if ~frameOnly || ~isequaln(previous.layers,layers) || previous.selected ~= index || previous.overlay ~= overlay
+                obj.LayerTable.update(layers,index,overlay);
+            end
             if ~isempty(obj.OverlayChannels), obj.OverlayChannels.Enable = 'on'; end
             layer = obj.DisplayModel.Layers(index);
             isLabel = strcmp(layer.kind,'Labels'); isRGB = strcmp(layer.kind,'RGB');

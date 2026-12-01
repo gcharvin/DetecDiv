@@ -73,7 +73,8 @@ clickButton(window,'Pan'); settle(); assert(~viewer.imageNavigationActive());
 assert(key(window,'5','canvas div',false,'Numpad5')); settle();
 clickButton(window,'Reset'); settle(); assert(isequal(ax.XLim,[.5 12.5]));
 viewer.openROITool(); viewer.Host.focusWidget('Image'); settle();
-assert(~key(window,'ArrowLeft','canvas div',false)); settle(); assert(frame.Value == 1);
+toolFrame = frame.Value;
+assert(~key(window,'ArrowLeft','canvas div',false)); settle(); assert(frame.Value == toolFrame);
 viewer.closeROITool();
 % ROI definition switches the central image to raw FOV coordinates. Return
 % explicitly to the cached ROI sequence before testing frame navigation.

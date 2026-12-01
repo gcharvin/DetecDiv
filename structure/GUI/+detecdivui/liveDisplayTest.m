@@ -21,11 +21,16 @@ viewer.selectAgentLocation([1 1 1]);
 slider = findall(viewer.Figure,'Tag','time-slider');
 frameField = findall(viewer.Figure,'Tag','frame-number');
 histogram = findall(viewer.widgetFigure('Display'),'Tag','display-histogram');
+layers = findall(viewer.widgetFigure('Display'),'Tag','layers');
+image = findall(viewer.roiAxes(),'Type','image');
+revision = layers.Data.revision;
 original = imagePixels(viewer);
 % ValueChanging uses event.Value while the slider's committed Value is old.
 slider.ValueChangingFcn(slider,struct('Value',2.1));
 waitUntil(@()frameField.Value == 2);
 assert(slider.Value == 1 && any(imagePixels(viewer) ~= original,'all'));
+assert(isvalid(image) && isequal(findall(viewer.roiAxes(),'Type','image'),image));
+assert(layers.Data.revision == revision,'Stepping republished unchanged layer controls.');
 assert(histogram.Data.stats.median == median(double(source.image(:,:,1,2)),'all'));
 slider.ValueChangingFcn(slider,struct('Value',3));
 slider.ValueChangingFcn(slider,struct('Value',4));
@@ -52,9 +57,11 @@ range.ValueChangingFcn(range,struct('Value',limits+[1 -1]));
 final = limits+[2 -2]; range.Value = final; range.ValueChangedFcn(range,[]);
 settle(); assert(isequal(viewer.DisplayModel.Layers(1).limits,final));
 % A pending drag belongs to its original ROI; navigation cancels it.
+image = findall(viewer.roiAxes(),'Type','image');
 slider.ValueChangingFcn(slider,struct('Value',4));
 viewer.selectAgentLocation([1 1 2]);
 selected = frameField.Value; settle(); assert(frameField.Value == selected);
+assert(~isvalid(image),'Switching ROIs retained the previous image graphics.');
 viewer.selectAgentLocation([1 1 1]);
 viewer.Host.show(); viewer.Host.focusWidget('Display'); settle();
 windows = matlab.internal.webwindowmanager.instance.windowList;

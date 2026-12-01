@@ -46,8 +46,12 @@ image = findall(axes(2),'Type','image'); detecdivui.Callback.call(image.ButtonDo
 active = findall(figure,'Tag','channels'); assert(active.Value == 2 && viewer.roiAxes().UserData.layer == 2);
 axes = panels(viewer); axes(2).XLim = [2 8]; axes(2).YLim = [3 9]; drawnow;
 assert(isequal(axes(1).XLim,[2 8]) && isequal(axes(1).YLim,[3 9]));
+images = findall(axes,'Type','image');
 frame = findall(viewer.Figure,'Tag','frame-number'); frame.Value = 2; frame.ValueChangedFcn(frame,[]);
 axes = panels(viewer); assert(isequal(axes(1).XLim,[2 8]));
+assert(isequal(findall(axes,'Type','image'),images),'Stepping recreated the channel images.');
+axes(2).XLim = [3 7]; assert(isequal(axes(1).XLim,[3 7]),'Stepping broke linked zoom.');
+axes(2).XLim = [2 8];
 first = pixels(axes(1)); assert(first(1,1,1) == 51);
 % Overlay round-trip preserves visibility, channel levels and the current zoom.
 visibility = [viewer.DisplayModel.Layers.visible];
@@ -70,7 +74,10 @@ assert(isscalar(panels(viewer)) && viewer.roiAxes().UserData.layer == 3);
 viewer.Host.findCommand('Parent FOV').invoke(); setVisible(viewer,1,true); setVisible(viewer,2,true);
 % FOV tabs retain their own presentation and frame, independently of ROIs.
 layout.Value = false; layout.ValueChangedFcn(layout,[]);
+axes = panels(viewer); outlines = findall(axes,'Tag','zone-overlay');
+assert(~isempty(outlines));
 frame.Value = 2; frame.ValueChangedFcn(frame,[]);
+assert(isequal(findall(axes,'Tag','zone-overlay'),outlines),'Stepping recreated the static FOV outlines.');
 axes = panels(viewer); image = findall(axes(2),'Type','image');
 detecdivui.Callback.call(image.ButtonDownFcn,image,[]);
 viewer.openROITool(); mode = findall(figure,'Tag','roi-mode'); mode.Value = 'roiPattern'; mode.ValueChangedFcn(mode,[]);
