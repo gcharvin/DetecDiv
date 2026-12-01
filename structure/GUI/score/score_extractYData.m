@@ -1,6 +1,6 @@
 function [ydata, varNames, yTickInfo, sourceIndex] = score_extractYData(T, dataIndices)
 % Extract ydata from table T(:,dataIndices) into a numeric matrix.
-% - numeric/logical: cast to double
+% - numeric/logical: one curve per component, with one row per table row
 % - categorical: use double(v) (0 for <undefined>) and keep categories(v) (GLOBAL)
 % - string/cellstr/char: try numeric parsing; else categorical(string(v)) (LOCAL)
 % - cell arrays containing numeric scalars/vectors: expand to one curve per
@@ -14,7 +14,7 @@ function [ydata, varNames, yTickInfo, sourceIndex] = score_extractYData(T, dataI
 if istable(T)
     nTotalVars = width(T);
     dataIndices = dataIndices(dataIndices >= 1 & dataIndices <= nTotalVars);
-    if isempty(dataIndices)
+    if isempty(dataIndices) || height(T) == 0
         nRow = height(T);
         ydata = nan(nRow, 0);
         varNames = {};
@@ -49,8 +49,13 @@ for k = 1:nCol
     % Numeric / logical
     % -------------------------
     if isnumeric(v) || islogical(v)
-        [ydata, varNames, sourceIndex, yTickInfo] = appendSeries( ...
-            ydata, varNames, sourceIndex, yTickInfo, double(v), baseName, dataIndices(k), false, [], {});
+        values = reshape(double(v),nRow,[]);
+        for j = 1:size(values,2)
+            label = baseName;
+            if size(values,2) > 1, label = sprintf('%s_%d',baseName,j); end
+            [ydata, varNames, sourceIndex, yTickInfo] = appendSeries( ...
+                ydata, varNames, sourceIndex, yTickInfo, values(:,j), label, dataIndices(k), false, [], {});
+        end
         continue
     end
 

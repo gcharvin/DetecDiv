@@ -103,7 +103,7 @@ if plottype=="Plot"
             color = [0.5 0.5 0.5];
         end
 
-        hLine(i) = plot(ax, xdata, ydata(:,i), 'LineWidth', wid, 'Color', color);
+        hLine(i) = plot(ax, xdata, ydata(:,i), 'LineWidth', wid, 'Color', color, 'DisplayName', str{i});
     end
 
     % --- Marqueurs sur frames (corrige timeoffset) ---
@@ -351,6 +351,10 @@ try
         candidate = data.plotProperties{sourceIdx, 2};
         if strlength(string(candidate)) > 0
             label = char(string(candidate));
+            name = data.data.Properties.VariableNames{sourceIdx};
+            if startsWith(fallback,[name '_'])
+                label = [label fallback(numel(name)+1:end)];
+            end
         end
     end
 catch

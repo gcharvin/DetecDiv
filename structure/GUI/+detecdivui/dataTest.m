@@ -6,7 +6,12 @@ r = roi('Data',[1 1 12 12]); r.path = folder;
 r.image = ones(12,12,1,4,'uint16'); r.channelid = 1; r.display.channel = {'BF'};
 values = table((1:4)',categorical({'A';'B';'A';'B'}), ...
     {[1 2];[3 4];[5 6];[7 8]},["G1";"S";"G1";"S"], ...
-    'VariableNames',{'Signal','State','Vector','Words'});
+    [(1:4)' (11:14)' (21:24)'], ...
+    'VariableNames',{'Signal','State','Vector','Words','Area'});
+singleFrame = values(1,{'Area'});
+[y,names,~,indices] = score_extractYData(singleFrame,1);
+assert(isequal(y,[1 11 21]) && isequal(indices,[1 1 1]) && numel(unique(names))==3);
+assert(isempty(score_extractYData(singleFrame([],:),1)));
 ds = dataseries(values,{},'groupid','Measurements'); r.data = ds;
 ds.plotProperties{1,6} = 'Intensity'; ds.groupProperties = {'Intensity','Image','auto','auto'};
 other = roi('Empty',[1 1 12 12]); other.path = folder;
@@ -28,6 +33,32 @@ v.selectAgentLocation([1 1 1]);
 v.Host.findCommand('Data').invoke();
 assert(v.Host.isWidgetVisible('Data') && isscalar(v.Data.Series));
 assert(v.Host.App.DocumentLayout.gridDimensions.h==2);
+
+% Data can be open in a saved tab group with Image in front.
+stacked = detecdivui.WorkspaceLayout.tabWith(v.Host.App.DocumentLayout,'workspace_image','workspace_data');
+v.Host.App.DocumentLayout = stacked;
+v.Host.focusWidget('Image');
+v.Host.snapshot();
+assert(v.Host.isWidgetVisible('Data') && ~v.Host.Widgets.data.Showing);
+v.Host.findCommand('Data').invoke();
+layout = v.Host.snapshot();
+assert(v.Host.Widgets.data.Showing && ...
+    detecdivui.WorkspaceLayout.isBelowImage(layout.layout.documentLayout,'workspace_data'), ...
+    'View > Data should bring a background tab into its own panel.');
+
+% A saved place is stale after other tiles have changed while Data was hidden.
+v.Host.closeWidget('Data');
+hidden = v.Host.snapshot();
+layout = detecdivui.WorkspaceLayout.geometry(hidden.layout.documentLayout);
+layout.columnWeights(1:2) = layout.columnWeights(1:2) + [-.02 .02];
+v.Host.App.DocumentLayout = layout;
+v.Host.snapshot();
+v.Host.findCommand('Data').invoke();
+reopened = v.Host.snapshot();
+assert(v.Host.Widgets.data.Showing && ...
+    detecdivui.WorkspaceLayout.isBelowImage(reopened.layout.documentLayout,'workspace_data'), ...
+    'View > Data should show a dedicated panel when its saved placement is stale.');
+assert(max(abs(reopened.layout.documentLayout.columnWeights(:)-layout.columnWeights(:)))<.002);
 v.Data.loadData(); assert(isscalar(v.Data.Series) && v.Data.Series{1}~=ds);
 status = findall(v.widgetFigure('Data'),'Tag','data-status');
 assert(contains(status.Text,'4 rows'),status.Text);
@@ -43,6 +74,16 @@ variable.Value = 'State'; variable.ValueChangedFcn(variable,[]);
 assert(isequal(string(v.Data.Axes.YTickLabel),["A";"B"]),status.Text);
 variable.Value = 'Words'; variable.ValueChangedFcn(variable,[]);
 assert(isequal(string(v.Data.Axes.YTickLabel),["G1";"S"]),status.Text);
+
+% A legacy measurement can have several numeric components per frame.
+variable.Value = 'Area'; variable.ValueChangedFcn(variable,[]);
+curves = findall(v.Data.Axes,'Type','line');
+curves = curves(arrayfun(@(curve)numel(curve.YData)==height(values),curves));
+assert(numel(curves)==3 && contains(status.Text,'4 rows'),status.Text);
+assert(numel(unique({curves.DisplayName}))==3);
+assert(isequal(sortrows(vertcat(curves.YData)),sortrows(values.Area.')));
+v.Data.navigate(3); assert(v.annotationFrame()==3);
+
 group = findall(v.widgetFigure('Data'),'Tag','data-group');
 group.Value = 'Intensity'; group.ValueChangedFcn(group,[]);
 assert(isscalar(findall(v.Data.Axes,'Type','image')),status.Text);

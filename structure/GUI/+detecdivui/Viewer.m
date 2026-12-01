@@ -1457,7 +1457,7 @@ classdef Viewer < handle
             context.masks = context.masks(cellfun(@(name)detecdivui.MaskDraft.isLabel(context.roi,name),context.masks));
         end
         function openData(obj)
-            obj.ensureDataWidget(); obj.Host.openData(); obj.Data.open();
+            obj.Host.openData(); obj.ensureDataWidget(); obj.Data.open();
         end
         function openMeasurements(obj)
             if obj.DrawingROI, return; end
@@ -1520,8 +1520,11 @@ classdef Viewer < handle
             obj.Host.focusWidget('Pipeline'); obj.Pipeline.openPlanner(intent);
         end
         function toggleData(obj)
-            if obj.Host.isWidgetVisible('Data'), obj.Host.setWidgetVisible('Data',false);
-            else, obj.openData(); end
+            if obj.Host.Widgets.data.Showing
+                obj.Host.setWidgetVisible('Data',false);
+            else
+                obj.openData();
+            end
         end
         function toggleMeasurements(obj)
             if obj.Host.isWidgetVisible('Measurements'), obj.Host.setWidgetVisible('Measurements',false);
@@ -2363,7 +2366,7 @@ classdef Viewer < handle
             objectsMenu = obj.Host.widgetMenu(view,'Objects');
             objectsMenu.MenuSelectedFcn = @(~,~)obj.toggleObjects();
             dataMenu = obj.Host.widgetMenu(view,'Data');
-            dataMenu.MenuSelectedFcn = @(~,~)obj.toggleData();
+            dataMenu.MenuSelectedFcn = detecdivui.Callback(obj,'toggleData');
             measurementsMenu=obj.Host.widgetMenu(view,'Measurements');
             measurementsMenu.MenuSelectedFcn=@(~,~)obj.toggleMeasurements();
             obj.Host.menu(view,'Arrange Analysis Workspace', ...

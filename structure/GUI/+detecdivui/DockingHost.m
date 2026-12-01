@@ -167,7 +167,8 @@ classdef DockingHost < handle
             if obj.Closing || obj.AppCloseApproved, return; end
             obj.setWidgetVisible(name,false);
         end
-        function setWidgetVisible(obj,name,visible)
+        function restoredPlacement = setWidgetVisible(obj,name,visible)
+            restoredPlacement = false;
             id = obj.widgetId(name); doc = obj.widget(id);
             if doc.Visible == logical(visible)
                 if visible && strcmpi(name,'Classifier'), obj.ensureClassifierPlacement(); end
@@ -215,6 +216,7 @@ classdef DockingHost < handle
             if ~isempty(remembered)
                 if visible
                     obj.App.DocumentLayout = detecdivui.WorkspaceLayout.geometry(remembered); obj.waitForLayout();
+                    restoredPlacement = true;
                 else
                     obj.HiddenLayouts(id) = struct('visible',remembered, ...
                         'hidden',obj.stableLayoutFields(obj.App.DocumentLayout));
@@ -545,10 +547,12 @@ classdef DockingHost < handle
             if ~doc.Visible && isKey(obj.HiddenFloating,id), floatingBounds = obj.HiddenFloating(id).windowBounds; end
             obj.show();
             obj.waitForLayout(); current = obj.App.DocumentLayout;
-            arrange = ~strcmp(id,'objects') && ~doc.Visible && doc.Docked && ~obj.ArrangedWidgets.(id) && ...
-                obj.widget(anchor).Docked && obj.widget(anchor).Visible;
-            obj.setWidgetVisible(name,true);
-            if arrange
+            wasVisible = doc.Visible;
+            restoredPlacement = obj.setWidgetVisible(name,true);
+            if ~strcmp(id,'objects') && doc.Docked && obj.widget(anchor).Docked && obj.widget(anchor).Visible
+                % Keep a compatible remembered tile. For a new or stale placement,
+                % split the layout captured before native auto-placement.
+                if wasVisible || restoredPlacement, current = obj.App.DocumentLayout; end
                 [layout,changed] = detecdivui.WorkspaceLayout.below(current, ...
                     ['workspace_' lower(anchor)],['workspace_' id],fraction);
                 if changed
