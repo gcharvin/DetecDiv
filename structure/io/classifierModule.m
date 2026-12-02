@@ -1,6 +1,36 @@
 classdef classifierModule
     % JSON classifier definitions share a separately stored ROI dataset.
     methods (Static)
+        function file = resolveSource(source)
+            validateattributes(source,{'char','string'},{'scalartext','nonempty'});
+            assert(~ismissing(string(source)) && strlength(strtrim(string(source)))>0, ...
+                'classifierModule:Source','Choose a classifier JSON, MAT file or folder.');
+            source = absolutePath(source);
+            if ~isfolder(source)
+                [~,~,extension] = fileparts(source);
+                if isempty(extension) && ~isfile(source) && isfile([source '.mat'])
+                    source = [source '.mat']; extension = '.mat';
+                end
+                assert(isfile(source),'classifierModule:Missing','Classifier file or folder is unavailable: %s',source);
+                assert(any(strcmpi(extension,{'.json','.mat'})), ...
+                    'classifierModule:Source','Choose a classifier JSON, MAT file or folder.');
+                file = source;
+                return;
+            end
+            file = fullfile(source,'classifier.json');
+            if isfile(file), return; end
+            [~,name] = fileparts(source);
+            file = fullfile(source,[name '_classification.mat']);
+            if isfile(file), return; end
+            entries = dir(fullfile(source,'*_classification.mat'));
+            entries = entries(~[entries.isdir]);
+            assert(~isempty(entries),'classifierModule:Missing', ...
+                'No classifier.json or *_classification.mat file was found in %s.',source);
+            assert(isscalar(entries),'classifierModule:Ambiguous', ...
+                'More than one classifier MAT file was found in %s. Choose the file explicitly.',source);
+            file = fullfile(source,entries.name);
+        end
+
         function file = fork(source,parent,id)
             assert(isa(source,'classi') && isscalar(source) && isvalid(source), ...
                 'classifierModule:Source','Select a classifier to use as the source.');

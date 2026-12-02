@@ -20,7 +20,7 @@ function pipelineSave(pipe, varargin)
         mkdir(path);
     end
 
-    jsonFile = fullfile(path, 'pipeline.json');
+    jsonFile = fullfile(path, opts.FileName);
 
     S = pipelineToStruct(pipe);
 
@@ -30,11 +30,11 @@ function pipelineSave(pipe, varargin)
         txt = jsonencode(S);
     end
 
-    fid = fopen(jsonFile, 'w');
+    fid = fopen(jsonFile, 'w', 'n', 'UTF-8');
     if fid < 0
         error('pipelineSave:IO','Unable to write %s', jsonFile);
     end
-    fwrite(fid, txt, 'char');
+    fprintf(fid, '%s', txt);
     fclose(fid);
 
     % Keep one folder per node with a lightweight manifest/params.
@@ -60,7 +60,7 @@ function pipelineSave(pipe, varargin)
 end
 
 function opts = parseSaveOptions(varargin)
-    opts = struct('Audit', false, 'Artifacts', true);
+    opts = struct('Audit', false, 'Artifacts', true, 'FileName','pipeline.json');
     if isempty(varargin)
         return;
     end
@@ -75,6 +75,11 @@ function opts = parseSaveOptions(varargin)
                 opts.Audit = logical(value);
             case {'artifacts', 'syncartifacts', 'moduleartifacts'}
                 opts.Artifacts = logical(value);
+            case 'filename'
+                [parent,name,extension] = fileparts(char(string(value)));
+                assert(isempty(parent) && ~isempty(name) && strcmpi(extension,'.json'), ...
+                    'pipelineSave:FileName','Choose a JSON file name in the destination folder.');
+                opts.FileName = [name extension];
             otherwise
                 error('pipelineSave:UnknownOption', 'Unknown option "%s".', name);
         end
@@ -82,7 +87,7 @@ function opts = parseSaveOptions(varargin)
 end
 
 function S = pipelineToStruct(pipe)
-    S = struct();
+    S = pipe.jsonExtensions;
     S.name = pipe.strid;
     S.id = pipe.id;
     S.version = pipe.version;
@@ -97,7 +102,7 @@ function S = pipelineToStruct(pipe)
     S.runState = pipe.runState;
     S.runProfiles = pipe.runProfiles;
 
-    S.createdAt = '';
+    if ~isfield(S,'createdAt'), S.createdAt = ''; end
     S.updatedAt = char(datetime('now'));
 end
 

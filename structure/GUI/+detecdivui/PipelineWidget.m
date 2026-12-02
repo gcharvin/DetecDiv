@@ -735,11 +735,31 @@ classdef PipelineWidget < handle
                 activity = obj.Progress.begin('Loading pipeline...'); %#ok<NASGU>
                 [template,message] = pipelineLoad(path);
                 assert(~isempty(template),'detecdivui:PipelineLoad','%s',message);
+                portable = isfield(template.jsonExtensions,'compatDraft');
+                if portable
+                    assert(~isempty(obj.Session) && ~isempty(obj.Session.Project), ...
+                        'detecdivui:PortableProject','Open the project this portable draft belongs to.');
+                    source = template.path;
+                    if isfolder(source), source = fullfile(source,'pipeline.json'); end
+                    [settings,overrides,nodes] = detecdivui.portableRunSettings( ...
+                        obj.Session.Project,template,template.jsonExtensions.compatDraft,source);
+                    template.nodes = nodes;
+                    template.jsonExtensions = rmfield(template.jsonExtensions,'compatDraft');
+                    % Saving an imported draft must not overwrite a neighbouring pipeline.json.
+                    template.path = '';
+                end
                 obj.addTemplate(template);
                 if ~isequal(obj.Template,template), template = []; return; end
                 obj.selectDraft();
                 detecdivui.Callback.call(obj.OnTemplateOpened,template);
-                obj.setStatus('Pipeline opened');
+                if portable
+                    obj.Draft.import(settings,overrides);
+                    obj.loadSettings();
+                    obj.openSettings('Run');
+                    obj.setStatus('Portable run draft opened. Validate before launching.');
+                else
+                    obj.setStatus('Pipeline opened');
+                end
                 obj.rememberPipeline(path);
             catch err
                 template = [];
@@ -1237,6 +1257,41 @@ classdef PipelineWidget < handle
                     obj.Template.path = destination; obj.setStatus('Pipeline saved'); obj.rememberPipeline(destination); return;
                 end
                 pipelineSave(obj.Template); obj.setStatus('Pipeline saved'); obj.rememberPipeline(obj.Template.path);
+            catch err
+                obj.setStatus(err.message);
+            end
+        end
+        function file = exportPortableDraft(obj,destination)
+            file = '';
+            try
+                assert(~isempty(obj.Template) && ~isempty(obj.Session) && ~isempty(obj.Session.Project) && ...
+                    isempty(obj.selectedRun()), ...
+                    'detecdivui:PortableDraft','Select a project pipeline draft.');
+                ctx = obj.context();
+                project = ctx.shallow;
+                assert(~isempty(project.projectId),'detecdivui:PortableProject', ...
+                    'The project needs the same exported project ID on both applications.');
+                assert(strcmp(ctx.run.inputSourceMode,'existing_rois'),'detecdivui:PortableSource', ...
+                    'A portable draft requires existing project FOVs or ROIs.');
+                if nargin < 2
+                    [name,folder] = uiputfile('*.json','Export Run Draft','run-draft.json');
+                    if isequal(name,0), return; end
+                    destination = fullfile(folder,name);
+                end
+                destination = char(java.io.File(destination).getCanonicalPath());
+                assert(~isfile(destination),'detecdivui:PortableDestination','Choose a new draft file.');
+                [folder,name,extension] = fileparts(destination);
+                copy = obj.copyTemplate();
+                base = copy.path;
+                if isempty(base), base = folder; end
+                detail = detecdivui.portableRunDocument(project,copy,ctx,base,obj.Setup.values());
+                for k = 1:numel(copy.nodes)
+                    copy.nodes(k).enabled = any(strcmp(ctx.run.selectedNodes,copy.nodes(k).id));
+                end
+                copy.jsonExtensions.compatDraft = detail;
+                copy.path = folder;
+                pipelineSave(copy,'Artifacts',false,'FileName',[name extension]);
+                obj.setStatus('Portable run draft exported'); file = destination;
             catch err
                 obj.setStatus(err.message);
             end

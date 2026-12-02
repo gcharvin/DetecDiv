@@ -10,6 +10,7 @@ classdef pipeline < handle
         branches = struct([])
         runState = struct()
         runProfiles = struct()
+        jsonExtensions = struct()
         history = table('Size',[1 3], ...
             'VariableTypes',{'datetime','string','string'}, ...
             'VariableNames',{'Date','Category','Message'})

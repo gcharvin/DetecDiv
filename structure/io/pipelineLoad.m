@@ -36,6 +36,15 @@ function [pipe, msg] = pipelineLoad(inputPath, relativeTo)
             bundleRoot = sourceBundle;
         end
     end
+    if isfield(S,'compatDraft') && isstruct(S.compatDraft) && ...
+            isfield(S.compatDraft,'schema') && strcmp(S.compatDraft.schema,'detecdiv.run-draft.v1')
+        directory = char(string(S.compatDraft.templateDirectory));
+        if ~isAbsolutePathLocal(directory), directory = fullfile(fileparts(jsonFile),directory); end
+        if ~isfolder(directory)
+            msg = ['Portable draft template directory is unavailable: ' directory]; return;
+        end
+        pipelineRoot = char(java.io.File(directory).getCanonicalPath());
+    end
     S = relinkPipelineRelativePaths(S, pipelineRoot, bundleRoot);
 
     pipe = pipelineConstruct('', '', 1);
@@ -49,6 +58,8 @@ function [pipe, msg] = pipelineLoad(inputPath, relativeTo)
         pipe.branches = getField(S,'branches',struct([]));
         pipe.runState = getField(S,'runState',struct());
         pipe.runProfiles = getField(S,'runProfiles',struct());
+        known = {'id','name','version','description','nodes','edges','branches','runState','runProfiles'};
+        pipe.jsonExtensions = rmfield(S,intersect(fieldnames(S),known));
         pipe.path = inputPath;
     catch ME
         msg = ME.message;
